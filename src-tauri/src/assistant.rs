@@ -5,6 +5,7 @@
 //! panel's clear button). Requests are built cache-friendly: byte-identical
 //! system prompt first, then append-only history, newest user message last.
 
+use crate::claude_relay::tools::{self as relay_tools, TurnOrigin};
 use crate::llm_client::{self, ChatMessage};
 use crate::settings::{get_settings, AppSettings};
 use crate::web_search;
@@ -3689,7 +3690,11 @@ async fn run_text_tool(
     name: &str,
     arguments: &str,
     meeting: Option<MeetingToolTarget>,
+    origin: TurnOrigin,
 ) -> String {
+    if relay_tools::is_relay_tool(name) {
+        return relay_tools::execute(app, origin, name, arguments).await;
+    }
     use crate::meetings::discuss;
     if discuss::is_meeting_tool(name) {
         let Some(target) = meeting else {
@@ -3876,7 +3881,7 @@ pub async fn run_assistant_turn(
     images: Vec<String>,
     files: Vec<FileAttachment>,
 ) {
-    run_assistant_turn_inner(app, user_text, images, files, None, true).await;
+    run_assistant_turn_inner(app, user_text, images, files, None, true, TurnOrigin::User).await;
 }
 
 pub async fn run_conversation_turn(
@@ -3884,7 +3889,16 @@ pub async fn run_conversation_turn(
     text: String,
     ticket: crate::voice_conversation::VoiceTicket,
 ) {
-    run_assistant_turn_inner(app, text, Vec::new(), Vec::new(), Some(ticket), true).await;
+    run_assistant_turn_inner(
+        app,
+        text,
+        Vec::new(),
+        Vec::new(),
+        Some(ticket),
+        true,
+        TurnOrigin::User,
+    )
+    .await;
 }
 
 /// `count_question` is false when the question was already counted, as when
@@ -3896,6 +3910,7 @@ async fn run_assistant_turn_inner(
     files: Vec<FileAttachment>,
     voice_ticket: Option<crate::voice_conversation::VoiceTicket>,
     count_question: bool,
+    origin: TurnOrigin,
 ) {
     if voice_ticket.is_none()
         && app
@@ -4091,6 +4106,12 @@ async fn run_assistant_turn_inner(
     )
     .await;
     let mut tool_capabilities = build_assistant_tool_capabilities(web_via_tools, agent_screen);
+    let offer_relay_tools = settings.claude_relay_enabled && origin == TurnOrigin::User;
+    if offer_relay_tools {
+        if let Some(Value::Array(tools)) = tool_capabilities.as_mut() {
+            tools.extend(relay_tools::tool_definitions());
+        }
+    }
     if turn_meeting.as_ref().is_some_and(|m| m.tools) {
         if let Some(Value::Array(tools)) = tool_capabilities.as_mut() {
             tools.extend(crate::meetings::discuss::tool_definitions());
@@ -4178,6 +4199,9 @@ async fn run_assistant_turn_inner(
         settings.assistant_tts_enabled,
         settings.assistant_search_depth,
     );
+    let relay_tools_section =
+        offer_relay_tools.then(|| format!("{tools_section}\n\n{}", relay_tools::prompt_section()));
+    let prompt_tools_section = relay_tools_section.as_deref().unwrap_or(&tools_section);
     let system_content = {
         // Assemble the system prompt as clearly-separated sections, including a
         // section ONLY when it does work this turn. On a plain chat turn that's
@@ -4268,7 +4292,7 @@ async fn run_assistant_turn_inner(
         //    `else` was harmless. It stopped being harmless the moment the tool
         //    list became unconditional, at which point an `else` would have
         //    silently dropped the note for every `:online` user.
-        sections.push(tools_section.clone());
+        sections.push(prompt_tools_section.to_owned());
         if web_via_online {
             sections.push(web_search::WEB_SEARCH_CAPABILITY_NOTE.to_string());
         }
@@ -4277,7 +4301,10 @@ async fn run_assistant_turn_inner(
     };
     // The same prompt for a retry that goes out with no tools attached.
     let system_content_without_tools =
-        system_content.replacen(&tools_section, TOOLS_UNAVAILABLE_SECTION, 1);
+        system_content.replacen(prompt_tools_section, TOOLS_UNAVAILABLE_SECTION, 1);
+    let system_content_without_relay = relay_tools_section
+        .as_ref()
+        .map(|section| system_content.replacen(section, &tools_section, 1));
     messages.push(json!({
         "role": "system",
         "content": system_content,
@@ -4387,7 +4414,13 @@ async fn run_assistant_turn_inner(
     // Only built for turns that can actually hit it: something visual is
     // attached, or the model may fetch a frame itself mid-turn.
     let mut vision_fallback = if has_visual || agent_screen {
-        Some(strip_visuals_for_retry(&messages, &user_content))
+        let mut fallback = strip_visuals_for_retry(&messages, &user_content);
+        if let (Some(system), Some(content)) =
+            (fallback.first_mut(), system_content_without_relay.as_ref())
+        {
+            system["content"] = json!(content);
+        }
+        Some(fallback)
     } else {
         None
     };
@@ -4645,6 +4678,7 @@ async fn run_assistant_turn_inner(
                         &call.name,
                         &call.arguments,
                         meeting_tool_target,
+                        origin,
                     )
                 }))
                 .await;
@@ -4727,6 +4761,11 @@ async fn run_assistant_turn_inner(
                         debug!(
                             "Tool rounds exhausted with no answer text; asking once more without tools"
                         );
+                        if let (Some(system), Some(content)) =
+                            (msgs.first_mut(), system_content_without_relay.as_ref())
+                        {
+                            system["content"] = json!(content);
+                        }
                         answer = llm_client::send_chat_stream(
                             &provider_c,
                             api_key_c.clone(),
@@ -5134,7 +5173,16 @@ pub async fn regenerate_last(app: AppHandle) {
     match text {
         Some(t) if !t.is_empty() => {
             // The question was counted when it was first asked.
-            run_assistant_turn_inner(app, t, Vec::new(), Vec::new(), None, false).await;
+            run_assistant_turn_inner(
+                app,
+                t,
+                Vec::new(),
+                Vec::new(),
+                None,
+                false,
+                TurnOrigin::Replay,
+            )
+            .await;
         }
         _ => emit_state(&app, "idle"),
     }
