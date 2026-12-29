@@ -23,6 +23,7 @@ import {
   VisionRows,
   WebSearchRows,
 } from "./assistant/AssistantRows";
+import { ClaudeRelaySettings } from "@/components/settings/assistant/ClaudeRelaySettings";
 import { PanelCard } from "./assistant/PanelCard";
 
 /**
@@ -155,6 +156,7 @@ export const AssistantPage: React.FC = () => {
             <SettingsGroup title={t("assistantPage.groups.replies")}>
               <RepliesRows />
             </SettingsGroup>
+            <ClaudeRelaySettings />
             <PanelCard />
           </section>
         </>

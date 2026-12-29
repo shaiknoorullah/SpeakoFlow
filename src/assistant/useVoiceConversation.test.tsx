@@ -14,6 +14,7 @@ const events = new Map<string, (event: { payload: unknown }) => void>();
 const calls: { command: string; args: unknown }[] = [];
 let backendStart: Promise<unknown> | null = null;
 let audioTurn: Promise<unknown> | null = null;
+let textTurn: Promise<unknown> | null = null;
 let turn = 0;
 let nextSession = 0;
 let vadOptions: RealTimeVADOptions;
@@ -23,15 +24,23 @@ let sourceStarts = 0;
 let callbackBegins = 0;
 /** What `assistant_conversation_dictation_active` answers. */
 let dictationActive = false;
+let relayEnabled = false;
+let newsClaim: Promise<unknown> | unknown = { kind: "Empty" };
+let newsRun: Promise<unknown> | unknown = null;
+let intervalTick: (() => void) | null = null;
+let clock = 0;
 
 mock.module("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args: unknown) => {
     calls.push({ command, args });
+    if (command === "claude_relay_claim_news") return newsClaim;
+    if (command === "claude_relay_run_news") return newsRun;
     if (command === "assistant_conversation_start")
       return backendStart ?? { session: ++nextSession, turn: 0 };
     if (command === "assistant_conversation_interrupt")
       return { session: nextSession, turn: ++turn };
     if (command === "assistant_conversation_audio") return audioTurn;
+    if (command === "assistant_conversation_text") return textTurn;
     if (command === "assistant_conversation_dictation_active")
       return dictationActive;
   },
@@ -64,6 +73,9 @@ mock.module("@ricky0123/vad-web", () => ({
     },
   },
 }));
+const { commands: relayCommands } = await import("@/bindings");
+let originalClaim: typeof relayCommands.claudeRelayClaimNews;
+let originalRun: typeof relayCommands.claudeRelayRunNews;
 const { useVoiceConversation } = await import("./useVoiceConversation");
 const { TURN_PAUSE_MS, VAD_SENSITIVITY, VAD_FRAME_MS } = await import(
   "./conversationPolicy"
@@ -92,6 +104,7 @@ function Harness() {
     sensitivity: settingsSensitivity,
     onSensitivityChange() {},
     speakerOn: settingsSpeakerOn,
+    relayEnabled,
   });
   return null;
 }
@@ -109,6 +122,26 @@ const stream = () => {
   } as unknown as MediaStream;
 };
 beforeEach(async () => {
+  originalClaim = relayCommands.claudeRelayClaimNews;
+  originalRun = relayCommands.claudeRelayRunNews;
+  relayCommands.claudeRelayClaimNews = async (session, expectedTurn) => {
+    calls.push({
+      command: "claude_relay_claim_news",
+      args: { session, expectedTurn },
+    });
+    return (await newsClaim) as Awaited<
+      ReturnType<typeof relayCommands.claudeRelayClaimNews>
+    >;
+  };
+  relayCommands.claudeRelayRunNews = async (session, turn) => {
+    calls.push({ command: "claude_relay_run_news", args: { session, turn } });
+    try {
+      await newsRun;
+      return { status: "ok", data: null };
+    } catch (error) {
+      return { status: "error", error: String(error) };
+    }
+  };
   calls.length = 0;
   tracks.length = 0;
   turn = 0;
@@ -116,8 +149,14 @@ beforeEach(async () => {
   sourceStarts = 0;
   callbackBegins = 0;
   dictationActive = false;
+  relayEnabled = false;
+  newsClaim = { kind: "Empty" };
+  newsRun = null;
+  intervalTick = null;
+  clock = 0;
   backendStart = null;
   audioTurn = null;
+  textTurn = null;
   microphone = null;
   settingsPace = null;
   paceWrites = [];
@@ -129,7 +168,18 @@ beforeEach(async () => {
   globalThis.window = {
     addEventListener() {},
     removeEventListener() {},
+    setInterval(fn: () => void) {
+      intervalTick = fn;
+      return 1;
+    },
+    clearInterval() {
+      intervalTick = null;
+    },
   } as unknown as Window & typeof globalThis;
+  Object.defineProperty(globalThis, "performance", {
+    configurable: true,
+    value: { now: () => clock },
+  });
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: {
@@ -169,6 +219,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => renderer.unmount());
+  relayCommands.claudeRelayClaimNews = originalClaim;
+  relayCommands.claudeRelayRunNews = originalRun;
 });
 const emit = async (name: string, payload: unknown) => {
   await act(async () => events.get(name)?.({ payload }));
@@ -437,6 +489,27 @@ describe("hands-free session lifecycle", () => {
     );
     expect(push?.args).toEqual({ session: 1, on: false });
   });
+  for (const enabled of [false, true]) {
+    test(`late audio after speaker returns with relay ${enabled ? "on" : "off"}`, async () => {
+      relayEnabled = enabled;
+      await act(async () => renderer.update(<Harness />));
+      await act(async () => voice.start());
+      await speak();
+      await act(async () => voice.toggleSpeaker());
+      await act(async () => voice.toggleSpeaker());
+      await emit("assistant-conversation-audio-begin", {
+        ticket: { session: 1, turn: 1 },
+        epoch: 7,
+      });
+      await emit("assistant-conversation-audio", {
+        ticket: { session: 1, turn: 1 },
+        epoch: 7,
+        audio: "AAAAAA==",
+      });
+      await act(async () => {});
+      expect(sourceStarts).toBe(enabled ? 0 : 1);
+    });
+  }
   /**
    * The echo guard. The assistant's own voice leaks back through the speakers,
    * and it used to start a turn — which cut the answer off mid-sentence, over
@@ -831,5 +904,153 @@ describe("dictation beside a call", () => {
     await hold(false);
     expect(voice.phase).toBe("listening");
     expect(tracks.at(-1)?.stopped).toBe(false);
+  });
+});
+
+const tickNews = async (milliseconds = 500) => {
+  clock += milliseconds;
+  await act(async () => {
+    intervalTick?.();
+    await Promise.resolve();
+  });
+};
+const enableNews = async () => {
+  relayEnabled = true;
+  await act(async () => renderer.update(<Harness />));
+  await act(async () => voice.start());
+};
+describe("relay news polling", () => {
+  test("a failed typed send keeps news blocked until composing ends", async () => {
+    await enableNews();
+    await act(async () => voice.setComposing(true));
+    textTurn = Promise.reject(new Error("send failed"));
+    let sent = true;
+    await act(async () => {
+      sent = await voice.sendText("draft");
+    });
+    expect(sent).toBe(false);
+    for (let i = 0; i < 5; i++) await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
+    await act(async () => voice.setComposing(false));
+    for (let i = 0; i < 4; i++) await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(1);
+  });
+  test("disabled creates no timer or relay calls", async () => {
+    await act(async () => voice.start());
+    expect(intervalTick).toBeNull();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
+  });
+  test("waits for continuous quiet and adopts stale without installing a ticket", async () => {
+    newsClaim = { kind: "Stale", turn: 9 };
+    await enableNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(1);
+    expect(commandCount("claude_relay_run_news")).toBe(0);
+    newsClaim = { kind: "Empty" };
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(
+      calls.filter((c) => c.command === "claude_relay_claim_news").at(-1)?.args,
+    ).toEqual({ session: 1, expectedTurn: 9 });
+  });
+  test("composition and VAD misfire reset quiet, including during a claim", async () => {
+    const pending = deferred<unknown>();
+    newsClaim = pending.promise;
+    await enableNews();
+    await act(async () => voice.setComposing(true));
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
+    await act(async () => voice.setComposing(false));
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(1);
+    await act(async () => {
+      vadOptions.onSpeechStart();
+      vadOptions.onVADMisfire();
+      pending.resolve({ kind: "Claimed", ticket: { session: 1, turn: 1 } });
+    });
+    expect(commandCount("claude_relay_run_news")).toBe(0);
+  });
+  test("claimed news runs and teardown clears the timer", async () => {
+    newsClaim = { kind: "Claimed", ticket: { session: 1, turn: 1 } };
+    await enableNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_run_news")).toBe(1);
+    await act(async () => voice.end());
+    expect(intervalTick).toBeNull();
+  });
+  test("hearing and dictation hold defer claims", async () => {
+    await enableNews();
+    await act(async () => vadOptions.onSpeechStart());
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
+    await act(async () => vadOptions.onVADMisfire());
+    await emit("assistant-conversation-dictation", true);
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
+  });
+  test("busy and empty do not start a turn", async () => {
+    newsClaim = { kind: "Busy" };
+    await enableNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_run_news")).toBe(0);
+    newsClaim = { kind: "Empty" };
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_run_news")).toBe(0);
+  });
+  test("a failed run reports a recoverable error", async () => {
+    newsClaim = { kind: "Claimed", ticket: { session: 1, turn: 1 } };
+    newsRun = Promise.reject("news failed");
+    // Attach a handler before the timer invokes it.
+    void (newsRun as Promise<unknown>).catch(() => {});
+    await enableNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(voice.error?.detail).toContain("news failed");
+    expect(voice.open).toBe(true);
+  });
+  test("a send in flight blocks claims", async () => {
+    const pending = deferred<unknown>();
+    audioTurn = pending.promise;
+    await enableNews();
+    await speak();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
+    pending.resolve(null);
+    await act(async () => {});
+  });
+  test("playback prevents a news claim", async () => {
+    relayEnabled = true;
+    await act(async () => renderer.update(<Harness />));
+    await replyPlaying();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    await tickNews();
+    expect(commandCount("claude_relay_claim_news")).toBe(0);
   });
 });

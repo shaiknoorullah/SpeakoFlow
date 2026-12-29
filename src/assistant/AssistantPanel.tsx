@@ -529,6 +529,7 @@ const AssistantPanel: React.FC = () => {
       void commands.setAssistantConversationSensitivity(sensitivity);
     },
     speakerOn: settings?.assistant_tts_enabled ?? true,
+    relayEnabled: settings?.claude_relay_enabled ?? false,
     onHangUp: () => hangUpRef.current(),
   });
 
@@ -602,6 +603,8 @@ const AssistantPanel: React.FC = () => {
   localVoiceRef.current = tts;
   // The event listeners are registered once on mount, so anything they call has
   // to be reached through a ref that always points at the latest value.
+  const relayEnabledRef = useRef(settings?.claude_relay_enabled ?? false);
+  relayEnabledRef.current = settings?.claude_relay_enabled ?? false;
   const voiceRef = useRef(voice);
   voiceRef.current = voice;
   const speakRef = useRef(tts.speak);
@@ -806,7 +809,8 @@ const AssistantPanel: React.FC = () => {
           "assistant-error",
           (e) => {
             setError({ code: e.payload.code, detail: e.payload.detail });
-            resetStream();
+            if (!(voiceRef.current.open && relayEnabledRef.current))
+              resetStream();
           },
         ),
       );

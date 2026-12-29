@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { commands } from "@/bindings";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { MicVAD } from "@ricky0123/vad-web";
@@ -67,6 +68,7 @@ interface VoiceCallbacks {
    * copy from the same setting.
    */
   speakerOn?: boolean;
+  relayEnabled?: boolean;
   /**
    * Hang up: end the session *and* send the surface away.
    *
@@ -108,6 +110,13 @@ const joinAudio = (parts: readonly Float32Array[]): Float32Array => {
 interface Session {
   id: number;
   ticket: VoiceTicket | null;
+  expectedTurn: number;
+  silencedTicket: VoiceTicket | null;
+  speechStarting: boolean;
+  operations: number;
+  decoding: number;
+  revision: number;
+  newsFlight: boolean;
   vad: MicVAD | null;
   stream: MediaStream | null;
   context: AudioContext;
@@ -166,6 +175,8 @@ const canHear = (s: Session) => !s.speakerOff;
 /** The microphone is closing, so whatever was being said is abandoned. */
 const forgetSpeech = (s: Session) => {
   s.hearing = false;
+  s.speechStarting = false;
+  s.revision++;
   s.pending = null;
   s.discard = false;
   // Nothing heard before the microphone closed may open the first utterance
@@ -180,6 +191,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
   const [open, setOpen] = useState(false);
+  const [newsReady, setNewsReady] = useState(false);
   const openRef = useRef(open);
   openRef.current = open;
   const [phase, setPhase] = useState<ConversationPhase>("off");
@@ -270,6 +282,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
       release(s);
     }
     composingRef.current = false;
+    setNewsReady(false);
     setOpen(false);
     setPhase("off");
     setError(null);
@@ -324,6 +337,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
 
   const interrupt = useCallback(
     (s: Session) => {
+      s.operations++;
+      s.revision++;
       const interruptedReply = s.playing || !s.synthesisDone;
       turns.current.next();
       s.ticket = null;
@@ -336,7 +351,17 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
       });
       // The rejection is handled on submission; no unhandled rejection if the
       // user mutes/ends while a speech-start command is crossing IPC.
-      void s.onset.catch(() => {});
+      const pendingOnset = s.onset;
+      void pendingOnset
+        .then((ticket) => {
+          if (sessionRef.current === s && s.onset === pendingOnset)
+            s.expectedTurn = ticket.turn;
+        })
+        .catch(() => {})
+        .finally(() => {
+          s.operations--;
+          s.revision++;
+        });
       return s.onset;
     },
     [silence],
@@ -365,6 +390,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
   const submit = useCallback(
     async (s: Session, audio: Float32Array) => {
       if (sessionRef.current !== s || !micLive(s)) return;
+      s.operations++;
+      s.revision++;
       if (s.timeout) clearTimeout(s.timeout);
       s.timeout = null;
       s.hearing = false;
@@ -386,6 +413,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         )
           return;
         s.ticket = ticket;
+        s.expectedTurn = ticket.turn;
         s.turnDone = false;
         s.synthesisDone = true;
         await invoke(
@@ -410,6 +438,9 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         if (sessionRef.current !== s || !turns.current.accepts(generation))
           return;
         recover({ code: "turn", detail: String(cause) }, s);
+      } finally {
+        s.operations--;
+        s.revision++;
       }
     },
     [recover, refreshPhase],
@@ -428,6 +459,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
     async (s: Session) => {
       if (!s.vad || s.changingMic) return;
       s.changingMic = true;
+      s.revision++;
       try {
         while (sessionRef.current === s && s.vad && s.micOpen !== micLive(s)) {
           const open = micLive(s);
@@ -456,6 +488,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         }
       } finally {
         s.changingMic = false;
+        s.revision++;
       }
     },
     [recover],
@@ -470,6 +503,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
     (s: Session, held: boolean) => {
       if (s.held === held) return;
       s.held = held;
+      s.revision++;
       if (held) {
         forgetSpeech(s);
         setLevel(0);
@@ -495,12 +529,20 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
       const session: Session = {
         id: 0,
         ticket: null,
+        expectedTurn: 0,
+        silencedTicket: null,
+        speechStarting: false,
+        operations: 0,
+        decoding: 0,
+        revision: 0,
+        newsFlight: false,
         vad: null,
         stream: null,
         context,
         audio: new ConversationAudio(
           context,
           (playing) => {
+            if (session.playing !== playing) session.revision++;
             session.playing = playing;
             refreshPhase(session);
           },
@@ -636,6 +678,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           return null;
         }
         session.id = ticket.session;
+        session.expectedTurn = ticket.turn;
         return ticket;
       });
       backendLifecycle.current = starting.catch(() => {});
@@ -740,6 +783,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         },
         onSpeechStart: () => {
           if (sessionRef.current !== session || !micLive(session)) return;
+          session.speechStarting = true;
+          session.revision++;
           // The frame that opened the segment is the newest one heard (the
           // library reports a frame before it reports what that frame started),
           // and the library's audio begins with it. Everything before it is
@@ -769,6 +814,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         },
         onVADMisfire: () => {
           if (sessionRef.current !== session) return;
+          session.speechStarting = false;
+          session.revision++;
           session.hearing = false;
           session.pending = null;
           session.discard = false;
@@ -780,6 +827,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         },
         onSpeechEnd: (audio) => {
           if (sessionRef.current !== session) return;
+          session.speechStarting = false;
+          session.revision++;
           const lead = session.lead;
           session.lead = null;
           // Submitted or dropped, this audio is spoken for: a later lead-in must
@@ -805,6 +854,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
       session.micOpen = true;
       void syncMic(session);
       refreshPhase(session);
+      setNewsReady(true);
     } catch (cause) {
       if (!lifecycle.current.accepts(generation)) {
         if (s) release(s);
@@ -846,21 +896,29 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
   const toggleSpeaker = useCallback(async () => {
     const s = sessionRef.current;
     if (!s) return;
+    s.operations++;
+    s.revision++;
     const off = !s.speakerOff;
     s.speakerOff = off;
     setSpeakerOff(off);
     if (off) {
+      s.silencedTicket = s.ticket;
       silence(s);
       s.synthesisDone = true;
       // Nothing is playing any more, so nothing can be echo.
       if (s.pending) confirmSpeech(s);
     }
     refreshPhase(s);
-    if (s.id)
-      await invoke("assistant_conversation_set_speaker", {
-        session: s.id,
-        on: !off,
-      }).catch(() => {});
+    try {
+      if (s.id)
+        await invoke("assistant_conversation_set_speaker", {
+          session: s.id,
+          on: !off,
+        }).catch(() => {});
+    } finally {
+      s.operations--;
+      s.revision++;
+    }
   }, [confirmSpeech, refreshPhase, silence]);
 
   /**
@@ -872,6 +930,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
       const s = sessionRef.current;
       const message = text.trim();
       if (!s?.id || !message) return false;
+      s.operations++;
+      s.revision++;
       // Speech in progress belonged to the turn this message replaces.
       abandonUtterance(s);
       const onset = interrupt(s);
@@ -885,6 +945,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         if (sessionRef.current !== s || !turns.current.accepts(generation))
           return false;
         s.ticket = ticket;
+        s.expectedTurn = ticket.turn;
         s.turnDone = false;
         s.synthesisDone = true;
         refreshPhase(s);
@@ -903,6 +964,9 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           return false;
         recover({ code: "turn", detail: String(cause) }, s);
         return false;
+      } finally {
+        s.operations--;
+        s.revision++;
       }
     },
     [abandonUtterance, interrupt, recover, refreshPhase],
@@ -933,6 +997,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
     ): Promise<boolean> => {
       const s = sessionRef.current;
       if (!s?.id) return false;
+      s.operations++;
+      s.revision++;
       turns.current.next();
       abandonUtterance(s);
       s.ticket = null;
@@ -949,6 +1015,9 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         if (sessionRef.current === s)
           setError({ code: "history", detail: String(cause) });
         return false;
+      } finally {
+        s.operations--;
+        s.revision++;
       }
     },
     [abandonUtterance, refreshPhase, silence],
@@ -979,6 +1048,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
 
   /** Whether a message is being written (see `composingRef`). */
   const setComposing = useCallback((composing: boolean) => {
+    if (composingRef.current !== composing && sessionRef.current)
+      sessionRef.current.revision++;
     composingRef.current = composing;
   }, []);
 
@@ -1013,7 +1084,12 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
     };
     const current = (ticket: VoiceTicket) => {
       const s = sessionRef.current;
-      return s && canHear(s) && !s.hearing && sameVoiceTicket(s.ticket, ticket)
+      return s &&
+        canHear(s) &&
+        !s.hearing &&
+        (!callbacksRef.current.relayEnabled ||
+          !sameVoiceTicket(s.silencedTicket, ticket)) &&
+        sameVoiceTicket(s.ticket, ticket)
         ? s
         : null;
     };
@@ -1054,14 +1130,22 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
             const bytes = Uint8Array.from(atob(payload.audio), (c) =>
               c.charCodeAt(0),
             );
-            void s.audio.enqueue(bytes.buffer, payload.epoch).catch((cause) => {
-              // One sentence that would not decode is not a broken speaker.
-              // ConversationAudio already isolates the failure so later chunks
-              // still play; tearing the call down over it lost the session.
-              const session = current(payload.ticket);
-              if (session)
-                recover({ code: "playback", detail: String(cause) }, session);
-            });
+            s.decoding++;
+            s.revision++;
+            void s.audio
+              .enqueue(bytes.buffer, payload.epoch)
+              .catch((cause) => {
+                // One sentence that would not decode is not a broken speaker.
+                // ConversationAudio already isolates the failure so later chunks
+                // still play; tearing the call down over it lost the session.
+                const session = current(payload.ticket);
+                if (session)
+                  recover({ code: "playback", detail: String(cause) }, session);
+              })
+              .finally(() => {
+                s.decoding--;
+                s.revision++;
+              });
           },
         ),
       );
@@ -1148,7 +1232,10 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
             // Only treat it as *this* turn's failure when a turn is actually in
             // flight — otherwise a late error from work already abandoned marked
             // the live turn finished while its reply was still being written.
-            if (s.turnDone && s.synthesisDone) {
+            if (
+              callbacksRef.current.relayEnabled ||
+              (s.turnDone && s.synthesisDone)
+            ) {
               setError({ code: "turn", detail: payload.detail });
               return;
             }
@@ -1183,12 +1270,120 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
     };
   }, [applyHold, end, fail, recover, refreshPhase]);
 
+  useEffect(() => {
+    const s = sessionRef.current;
+    if (!callbacks.relayEnabled || !open || !newsReady || !s?.id || !s.vad)
+      return;
+    let disposed = false;
+    let quietSince = performance.now();
+    let lastTick = quietSince;
+    let revision = s.revision;
+    const quiet = () =>
+      sessionRef.current === s &&
+      callbacksRef.current.relayEnabled === true &&
+      !composingRef.current &&
+      !s.hearing &&
+      !s.speechStarting &&
+      !s.pending &&
+      !s.discard &&
+      !s.held &&
+      !s.changingMic &&
+      !s.playing &&
+      s.turnDone &&
+      s.synthesisDone &&
+      s.decoding === 0 &&
+      s.operations === 0;
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      if (now - lastTick > 1000 || revision !== s.revision || !quiet())
+        quietSince = now;
+      lastTick = now;
+      revision = s.revision;
+      if (s.newsFlight || !quiet() || now - quietSince < 1500) return;
+      s.newsFlight = true;
+      const capturedRevision = s.revision;
+      const generation = turns.current.next();
+      void (async () => {
+        let installed: VoiceTicket | null = null;
+        try {
+          const claim = await commands.claudeRelayClaimNews(
+            s.id,
+            s.expectedTurn,
+          );
+          if (
+            disposed ||
+            sessionRef.current !== s ||
+            !turns.current.accepts(generation)
+          )
+            return;
+          if (claim.kind === "Stale") {
+            s.expectedTurn = claim.turn;
+            return;
+          }
+          if (claim.kind !== "Claimed") return;
+          if (
+            s.revision !== capturedRevision ||
+            !quiet() ||
+            performance.now() - quietSince < 1500
+          )
+            return;
+          installed = claim.ticket;
+          s.ticket = claim.ticket;
+          s.expectedTurn = claim.ticket.turn;
+          s.turnDone = false;
+          s.synthesisDone = true;
+          s.epoch = null;
+          s.onset = null;
+          refreshPhase(s);
+          const result = await commands.claudeRelayRunNews(
+            claim.ticket.session,
+            claim.ticket.turn,
+          );
+          if (
+            sessionRef.current !== s ||
+            !turns.current.accepts(generation) ||
+            !sameVoiceTicket(s.ticket, claim.ticket)
+          )
+            return;
+          if (result.status === "error") throw result.error;
+          s.turnDone = true;
+          refreshPhase(s);
+        } catch (cause) {
+          if (
+            installed &&
+            sessionRef.current === s &&
+            turns.current.accepts(generation) &&
+            sameVoiceTicket(s.ticket, installed)
+          ) {
+            s.turnDone = true;
+            setError({ code: "turn", detail: String(cause) });
+            refreshPhase(s);
+          }
+        } finally {
+          s.newsFlight = false;
+          quietSince = performance.now();
+        }
+      })();
+    }, 500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [callbacks.relayEnabled, open, newsReady, refreshPhase]);
+
   const browserSink = useRef({
     enqueue: async (blob: Blob, epoch: number | null) => {
       const s = sessionRef.current;
       if (!s || epoch === null || s.epoch !== epoch || s.hearing || !canHear(s))
         return;
-      await s.audio.enqueue(await blob.arrayBuffer(), epoch);
+      s.decoding++;
+      s.revision++;
+      try {
+        await s.audio.enqueue(await blob.arrayBuffer(), epoch);
+      } finally {
+        s.decoding--;
+        s.revision++;
+      }
     },
     finish: (epoch: number | null) => {
       const s = sessionRef.current;
