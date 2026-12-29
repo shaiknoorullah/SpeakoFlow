@@ -12,6 +12,10 @@ use tauri::{AppHandle, Manager};
 mod terminal;
 pub use terminal::{choose, open_claude, trusted};
 
+#[cfg(test)]
+#[path = "e2e_host.rs"]
+mod e2e_host;
+
 pub const SEND: &str = "send_to_claude_code";
 pub const STOP: &str = "stop_claude_code";
 pub const OPEN: &str = "open_claude_session";
