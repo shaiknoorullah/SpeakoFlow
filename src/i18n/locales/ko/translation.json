@@ -1971,6 +1971,31 @@
         "medium": "보통",
         "high": "높음"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Claude Code 사용",
+      "status": "상태",
+      "retry": "다시 시도하려면 껐다가 켜세요.",
+      "loading": "불러오는 중",
+      "states": {
+        "Off": "끔",
+        "Listening": "수신 중",
+        "PortInUse": "포트 사용 중",
+        "Error": "오류"
+      },
+      "sessions": "연결된 세션",
+      "empty": "연결된 세션 없음",
+      "activity": {
+        "waiting": "대기 중",
+        "running": "실행 중",
+        "idle": "유휴"
+      },
+      "port": "포트",
+      "projects": "프로젝트 폴더(선택 사항)",
+      "terminal": "터미널 명령(선택 사항)",
+      "interval": "진행 간격(초)",
+      "range": "{{min}}부터 {{max}} 사이의 정수를 입력하세요."
     }
   },
   "footer": {

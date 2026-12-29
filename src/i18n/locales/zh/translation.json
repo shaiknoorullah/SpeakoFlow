@@ -1971,6 +1971,31 @@
         "medium": "中",
         "high": "高"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "启用 Claude Code",
+      "status": "状态",
+      "retry": "关闭后再开启以重试。",
+      "loading": "正在加载",
+      "states": {
+        "Off": "关闭",
+        "Listening": "正在监听",
+        "PortInUse": "端口占用",
+        "Error": "错误"
+      },
+      "sessions": "已关联的会话",
+      "empty": "没有关联的会话",
+      "activity": {
+        "waiting": "等待中",
+        "running": "运行中",
+        "idle": "空闲"
+      },
+      "port": "端口",
+      "projects": "项目文件夹（可选）",
+      "terminal": "终端命令（可选）",
+      "interval": "进度间隔（秒）",
+      "range": "请输入 {{min}} 到 {{max}} 之间的整数。"
     }
   },
   "footer": {

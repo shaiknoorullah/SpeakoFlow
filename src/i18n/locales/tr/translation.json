@@ -1980,6 +1980,31 @@
         "medium": "Orta",
         "high": "Yüksek"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Claude Code’u etkinleştir",
+      "status": "Durum",
+      "retry": "Yeniden denemek için kapatıp açın.",
+      "loading": "Yükleniyor",
+      "states": {
+        "Off": "Kapalı",
+        "Listening": "Dinliyor",
+        "PortInUse": "Bağlantı noktası kullanımda",
+        "Error": "Hata"
+      },
+      "sessions": "Bağlı oturumlar",
+      "empty": "Bağlı oturum yok",
+      "activity": {
+        "waiting": "Bekliyor",
+        "running": "Çalışıyor",
+        "idle": "Boşta"
+      },
+      "port": "Bağlantı noktası",
+      "projects": "Projeler klasörü (isteğe bağlı)",
+      "terminal": "Terminal komutu (isteğe bağlı)",
+      "interval": "İlerleme aralığı (saniye)",
+      "range": "{{min}} ile {{max}} arasında bir tam sayı girin."
     }
   },
   "footer": {

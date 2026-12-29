@@ -1980,6 +1980,31 @@
         "medium": "Mittel",
         "high": "Hoch"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Claude Code aktivieren",
+      "status": "Status",
+      "retry": "Zum erneuten Versuch aus- und wieder einschalten.",
+      "loading": "Wird geladen",
+      "states": {
+        "Off": "Aus",
+        "Listening": "Lauscht",
+        "PortInUse": "Port belegt",
+        "Error": "Fehler"
+      },
+      "sessions": "Verknüpfte Sitzungen",
+      "empty": "Keine verknüpften Sitzungen",
+      "activity": {
+        "waiting": "Wartet",
+        "running": "Läuft",
+        "idle": "Inaktiv"
+      },
+      "port": "Port",
+      "projects": "Projektordner (optional)",
+      "terminal": "Terminalbefehl (optional)",
+      "interval": "Fortschrittsintervall (Sekunden)",
+      "range": "Gib eine ganze Zahl zwischen {{min}} und {{max}} ein."
     }
   },
   "footer": {

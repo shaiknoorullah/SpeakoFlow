@@ -136,6 +136,8 @@ assistant answers out loud, and you can cut in while it's speaking. Esc stops a
 reply without ending the conversation, and pressing the keys again ends it.
 Need to type something in the middle? Dictate as usual. The conversation waits
 while you do and picks up again afterwards.
+You can also connect [Claude Code](docs-site/assistant/claude-code.mdx) sessions and send,
+stop, or open coding work by voice, with progress and answers spoken back.
 
 Replies are spoken by a voice on your computer (Kokoro, Kitten, Pocket TTS, or
 Supertonic) or by a cloud voice from OpenAI, ElevenLabs, Deepgram, Cartesia,
@@ -621,6 +623,8 @@ The dictation core comes from [Handy](https://github.com/cjpais/Handy) by CJ
 Pais, used under the MIT licence. Thanks to CJ for making it open. The
 assistant, conversations, meetings, screen vision, Generate with Flow,
 translation, spoken replies, and memory are SpeakoFlow's own.
+
+The Claude Code relay includes files ported from [softcery/claude-code-voice-relay](https://github.com/softcery/claude-code-voice-relay), under MIT. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the license text.
 
 Thanks also to [Tauri](https://tauri.app), transcribe.cpp, llama.cpp, ONNX Runtime,
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Silero VAD, WeSpeaker,

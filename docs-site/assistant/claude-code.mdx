@@ -1,0 +1,39 @@
+---
+title: "Claude Code"
+sidebarTitle: "Claude Code"
+description: "Send work to linked Claude Code sessions and hear their progress and answers in a conversation."
+icon: "terminal"
+---
+
+Claude Code relay lets the assistant send work to Claude Code sessions, stop a running task, and open a session by voice. The assistant can speak progress and answers from linked sessions during a conversation.
+
+The relay is **off by default**. Open **Assistant** in the sidebar, scroll to the **Claude Code** card and turn on **Enable Claude Code**. The card is shown while the assistant is on.
+
+## Connect a Claude Code session
+
+The Claude Code side needs the [voice-relay plugin](https://github.com/softcery/claude-code-voice-relay). Install it from a terminal:
+
+```sh
+claude plugin marketplace add softcery/claude-code-voice-relay && claude plugin install voice-relay@softcery
+```
+
+Turn on the SpeakoFlow Claude Code card before running `/voice-relay`. The plugin first checks for a relay server that already answers on its port. If it does not find one, it starts its own Python server, which then holds the port. With the SpeakoFlow setting on, SpeakoFlow answers the plugin instead and replaces its voice window: `/voice-relay` links the session and shows the SpeakoFlow conversation. Run it in each Claude Code session you want to link.
+
+## Talk to Claude Code
+
+During an assistant conversation, you can ask SpeakoFlow to send a task to a linked session, stop or redirect its running task, or open a session. Name the project when more than one session is linked. Claude Code's progress and answers can be spoken in the conversation.
+
+Commits, pushes, and deletes are read back and confirmed before they are sent. Claude Code permission prompts still need your approval at the screen.
+
+## Settings
+
+| Setting           | Default      | Details                                                                                                              |
+| ----------------- | ------------ | -------------------------------------------------------------------------------------------------------------------- |
+| Port              | `7860`       | Local relay server port. If you change it, set the plugin's `port` option to the same value (its default is `7860`). |
+| Projects folder   | Empty        | Optional folder used when opening a project session.                                                                 |
+| Terminal command  | Empty        | Optional command used to open a terminal.                                                                            |
+| Progress interval | `30` seconds | Interval for spoken progress updates; accepted values are `10` to `300` seconds.                                     |
+
+The server listens on loopback (`127.0.0.1`) only. Its bearer token is stored in `~/.config/voice-relay/token`.
+
+If the status says **Port in use**, another program holds the port, most often the old Python voice-relay server. With the SpeakoFlow card off, run `/voice-relay quit` in Claude Code to stop that server. Then turn the SpeakoFlow card off and on to retry.

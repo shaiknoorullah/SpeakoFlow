@@ -1980,6 +1980,31 @@
         "medium": "Medel",
         "high": "Hög"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Aktivera Claude Code",
+      "status": "Status",
+      "retry": "Stäng av och slå på igen för att försöka igen.",
+      "loading": "Läser in",
+      "states": {
+        "Off": "Av",
+        "Listening": "Lyssnar",
+        "PortInUse": "Porten används",
+        "Error": "Fel"
+      },
+      "sessions": "Länkade sessioner",
+      "empty": "Inga länkade sessioner",
+      "activity": {
+        "waiting": "Väntar",
+        "running": "Körs",
+        "idle": "Inaktiv"
+      },
+      "port": "Port",
+      "projects": "Projektmapp (valfritt)",
+      "terminal": "Terminalkommando (valfritt)",
+      "interval": "Intervall för förlopp (sekunder)",
+      "range": "Ange ett heltal mellan {{min}} och {{max}}."
     }
   },
   "footer": {

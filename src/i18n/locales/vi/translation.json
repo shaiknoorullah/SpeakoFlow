@@ -1971,6 +1971,31 @@
         "medium": "Trung bình",
         "high": "Cao"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Bật Claude Code",
+      "status": "Trạng thái",
+      "retry": "Tắt rồi bật lại để thử lại.",
+      "loading": "Đang tải",
+      "states": {
+        "Off": "Tắt",
+        "Listening": "Đang lắng nghe",
+        "PortInUse": "Cổng đang được sử dụng",
+        "Error": "Lỗi"
+      },
+      "sessions": "Phiên đã liên kết",
+      "empty": "Chưa có phiên nào được liên kết",
+      "activity": {
+        "waiting": "Đang chờ",
+        "running": "Đang chạy",
+        "idle": "Không hoạt động"
+      },
+      "port": "Cổng",
+      "projects": "Thư mục dự án (không bắt buộc)",
+      "terminal": "Lệnh terminal (không bắt buộc)",
+      "interval": "Khoảng thời gian cập nhật tiến độ (giây)",
+      "range": "Nhập số nguyên từ {{min}} đến {{max}}."
     }
   },
   "footer": {

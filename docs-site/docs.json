@@ -171,7 +171,8 @@
               "assistant/screen-vision",
               "assistant/web-search",
               "assistant/reminders",
-              "assistant/voice-output"
+              "assistant/voice-output",
+              "assistant/claude-code"
             ]
           },
           {

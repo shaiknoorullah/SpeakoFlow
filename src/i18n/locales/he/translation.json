@@ -1989,6 +1989,31 @@
         "medium": "בינונית",
         "high": "גבוהה"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "הפעלת Claude Code",
+      "status": "סטטוס",
+      "retry": "כבה והפעל שוב כדי לנסות מחדש.",
+      "loading": "בטעינה",
+      "states": {
+        "Off": "כבוי",
+        "Listening": "מאזין",
+        "PortInUse": "היציאה בשימוש",
+        "Error": "שגיאה"
+      },
+      "sessions": "הפעלות מקושרות",
+      "empty": "אין הפעלות מקושרות",
+      "activity": {
+        "waiting": "ממתין",
+        "running": "פועל",
+        "idle": "לא פעיל"
+      },
+      "port": "יציאה",
+      "projects": "תיקיית פרויקטים (אופציונלי)",
+      "terminal": "פקודת מסוף (אופציונלי)",
+      "interval": "מרווח התקדמות (שניות)",
+      "range": "יש להזין מספר שלם בין {{min}} ל־{{max}}."
     }
   },
   "footer": {

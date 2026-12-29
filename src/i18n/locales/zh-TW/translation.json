@@ -1971,6 +1971,31 @@
         "medium": "中",
         "high": "高"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "啟用 Claude Code",
+      "status": "狀態",
+      "retry": "關閉後再開啟以重試。",
+      "loading": "載入中",
+      "states": {
+        "Off": "關閉",
+        "Listening": "正在監聽",
+        "PortInUse": "連接埠使用中",
+        "Error": "錯誤"
+      },
+      "sessions": "已連結的工作階段",
+      "empty": "沒有已連結的工作階段",
+      "activity": {
+        "waiting": "等待中",
+        "running": "執行中",
+        "idle": "閒置"
+      },
+      "port": "連接埠",
+      "projects": "專案資料夾（選填）",
+      "terminal": "終端機指令（選填）",
+      "interval": "進度間隔（秒）",
+      "range": "請輸入 {{min}} 到 {{max}} 之間的整數。"
     }
   },
   "footer": {

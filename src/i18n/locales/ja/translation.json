@@ -1971,6 +1971,31 @@
         "medium": "中",
         "high": "高"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Claude Codeを有効にする",
+      "status": "状態",
+      "retry": "オフにしてからオンにして再試行してください。",
+      "loading": "読み込み中",
+      "states": {
+        "Off": "オフ",
+        "Listening": "待機中",
+        "PortInUse": "ポート使用中",
+        "Error": "エラー"
+      },
+      "sessions": "リンク済みセッション",
+      "empty": "リンク済みセッションはありません",
+      "activity": {
+        "waiting": "待機中",
+        "running": "実行中",
+        "idle": "アイドル"
+      },
+      "port": "ポート",
+      "projects": "プロジェクトフォルダー（任意）",
+      "terminal": "ターミナルコマンド（任意）",
+      "interval": "進捗の間隔（秒）",
+      "range": "{{min}}～{{max}}の整数を入力してください。"
     }
   },
   "footer": {

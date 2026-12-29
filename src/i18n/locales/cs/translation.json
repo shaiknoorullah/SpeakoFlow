@@ -1998,6 +1998,31 @@
         "medium": "Střední",
         "high": "Vysoké"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Zapnout Claude Code",
+      "status": "Stav",
+      "retry": "Vypnutím a zapnutím to zkuste znovu.",
+      "loading": "Načítání",
+      "states": {
+        "Off": "Vypnuto",
+        "Listening": "Naslouchá",
+        "PortInUse": "Port se používá",
+        "Error": "Chyba"
+      },
+      "sessions": "Propojené relace",
+      "empty": "Žádné propojené relace",
+      "activity": {
+        "waiting": "Čeká",
+        "running": "Běží",
+        "idle": "Nečinná"
+      },
+      "port": "Port",
+      "projects": "Složka projektů (volitelné)",
+      "terminal": "Příkaz terminálu (volitelné)",
+      "interval": "Interval průběhu (sekundy)",
+      "range": "Zadejte celé číslo mezi {{min}} a {{max}}."
     }
   },
   "footer": {

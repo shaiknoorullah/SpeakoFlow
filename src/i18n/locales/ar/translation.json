@@ -2016,6 +2016,31 @@
         "medium": "متوسط",
         "high": "مرتفع"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "تفعيل Claude Code",
+      "status": "الحالة",
+      "retry": "أوقفه وشغّله مجددًا لإعادة المحاولة.",
+      "loading": "جارٍ التحميل",
+      "states": {
+        "Off": "إيقاف",
+        "Listening": "يستمع",
+        "PortInUse": "المنفذ مستخدم",
+        "Error": "خطأ"
+      },
+      "sessions": "الجلسات المرتبطة",
+      "empty": "لا توجد جلسات مرتبطة",
+      "activity": {
+        "waiting": "بانتظار",
+        "running": "قيد التشغيل",
+        "idle": "خامل"
+      },
+      "port": "المنفذ",
+      "projects": "مجلد المشاريع (اختياري)",
+      "terminal": "أمر الطرفية (اختياري)",
+      "interval": "فاصل التقدّم (بالثواني)",
+      "range": "أدخل عددًا صحيحًا بين {{min}} و{{max}}."
     }
   },
   "footer": {

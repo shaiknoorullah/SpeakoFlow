@@ -1989,6 +1989,31 @@
         "medium": "Moyen",
         "high": "Élevé"
       }
+    },
+    "claudeRelay": {
+      "title": "Claude Code",
+      "enabled": "Activer Claude Code",
+      "status": "État",
+      "retry": "Désactivez puis réactivez pour réessayer.",
+      "loading": "Chargement",
+      "states": {
+        "Off": "Désactivé",
+        "Listening": "À l’écoute",
+        "PortInUse": "Port utilisé",
+        "Error": "Erreur"
+      },
+      "sessions": "Sessions liées",
+      "empty": "Aucune session liée",
+      "activity": {
+        "waiting": "En attente",
+        "running": "En cours",
+        "idle": "Inactive"
+      },
+      "port": "Port",
+      "projects": "Dossier des projets (facultatif)",
+      "terminal": "Commande du terminal (facultatif)",
+      "interval": "Intervalle de progression (secondes)",
+      "range": "Saisissez un nombre entier entre {{min}} et {{max}}."
     }
   },
   "footer": {
