@@ -2927,6 +2927,84 @@ async assistantConversationDictationActive() : Promise<boolean> {
     return await TAURI_INVOKE("assistant_conversation_dictation_active");
 },
 /**
+ * Read the relay state and the linked sessions.
+ */
+async claudeRelayStatus() : Promise<ClaudeRelayStatus> {
+    return await TAURI_INVOKE("claude_relay_status");
+},
+/**
+ * Enable or disable the Claude Code relay.
+ */
+async setClaudeRelayEnabled(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_claude_relay_enabled", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Set the loopback port for the Claude Code relay.
+ */
+async setClaudeRelayPort(port: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_claude_relay_port", { port }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Set the optional parent directory of Claude Code projects.
+ */
+async setClaudeRelayProjectsDir(projectsDir: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_claude_relay_projects_dir", { projectsDir }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Set the optional terminal command used to open Claude Code.
+ */
+async setClaudeRelayTerminal(terminal: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_claude_relay_terminal", { terminal }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Set the minimum interval between spoken progress updates.
+ */
+async setClaudeRelayProgressSeconds(seconds: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_claude_relay_progress_seconds", { seconds }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Reserve a news turn only if the call still owns the expected turn.
+ */
+async claudeRelayClaimNews(session: number, expectedTurn: number) : Promise<NewsClaim> {
+    return await TAURI_INVOKE("claude_relay_claim_news", { session, expectedTurn });
+},
+/**
+ * Run the reserved turn after the panel has installed its audio ticket.
+ */
+async claudeRelayRunNews(session: number, turn: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("claude_relay_run_news", { session, turn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * How many prior messages the model receives as conversation context.
  */
 async setAssistantMaxHistoryMessages(count: number) : Promise<Result<null, string>> {
@@ -4222,7 +4300,7 @@ transcribe_gpu_device?: string | null; extra_recording_buffer_ms?: number;
  * the app does. Kept separate from the provider/model settings on purpose:
  * "Generate with Flow" and AI Correction share those and keep working.
  */
-assistant_enabled?: boolean; assistant_provider_id?: string; 
+assistant_enabled?: boolean; claude_relay_enabled?: boolean; claude_relay_port?: number; claude_relay_projects_dir?: string | null; claude_relay_terminal?: string | null; claude_relay_progress_seconds?: number; assistant_provider_id?: string;
 /**
  * The cloud provider the assistant last used, remembered so its device ⇄
  * cloud switch restores the user's choice instead of guessing. Same
@@ -4835,6 +4913,9 @@ images?: string[] }
  * language alone (`managers::transcription::chinese_script`).
  */
 export type ChineseScript = "auto" | "simplified" | "traditional"
+export type ClaudeRelaySession = { name: string; running: boolean; waiting: boolean }
+export type ClaudeRelayState = "Off" | "Listening" | "PortInUse" | "Error"
+export type ClaudeRelayStatus = { state: ClaudeRelayState; port: number; detail: string | null; sessions: ClaudeRelaySession[] }
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 /**
  * What happens when the user closes the main window.
@@ -5645,6 +5726,7 @@ local_path: string | null;
 local_folder: string | null }
 export type ModelLoadStatus = { is_loaded: boolean; current_model: string | null }
 export type ModelUnloadTimeout = "never" | "immediately" | "min_2" | "min_5" | "min_10" | "min_15" | "hour_1" | "sec_15"
+export type NewsClaim = { kind: "Claimed"; ticket: VoiceTicket } | { kind: "Stale"; turn: number } | { kind: "Busy" } | { kind: "Empty" }
 /**
  * A built-in note template.
  * 

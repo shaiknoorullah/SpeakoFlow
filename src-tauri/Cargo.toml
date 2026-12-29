@@ -139,6 +139,9 @@ tokio = { version = "1.43.0", features = [
   "net",
   "io-util",
 ] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+subtle = "2"
+getrandom = "0.3"
 vad-rs = { git = "https://github.com/cjpais/vad-rs", default-features = false }
 enigo = "0.6.1"
 rodio = { git = "https://github.com/cjpais/rodio.git" }

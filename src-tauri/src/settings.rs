@@ -1768,6 +1768,17 @@ pub struct AppSettings {
     /// "Generate with Flow" and AI Correction share those and keep working.
     #[serde(default = "default_true")]
     pub assistant_enabled: bool,
+    // Opt-in link to local Claude Code sessions. The token lives outside settings.
+    #[serde(default)]
+    pub claude_relay_enabled: bool,
+    #[serde(default = "default_claude_relay_port")]
+    pub claude_relay_port: u16,
+    #[serde(default)]
+    pub claude_relay_projects_dir: Option<String>,
+    #[serde(default)]
+    pub claude_relay_terminal: Option<String>,
+    #[serde(default = "default_claude_relay_progress_seconds")]
+    pub claude_relay_progress_seconds: u32,
     #[serde(default = "default_assistant_provider_id")]
     pub assistant_provider_id: String,
     /// The cloud provider the assistant last used, remembered so its device ⇄
@@ -3373,6 +3384,14 @@ fn default_typing_tool() -> TypingTool {
     TypingTool::Auto
 }
 
+fn default_claude_relay_port() -> u16 {
+    7860
+}
+
+pub(crate) fn default_claude_relay_progress_seconds() -> u32 {
+    30
+}
+
 fn default_assistant_provider_id() -> String {
     "custom".to_string()
 }
@@ -4399,6 +4418,11 @@ pub fn get_default_settings() -> AppSettings {
         transcribe_gpu_device: None,
         extra_recording_buffer_ms: 0,
         assistant_enabled: true,
+        claude_relay_enabled: false,
+        claude_relay_port: default_claude_relay_port(),
+        claude_relay_projects_dir: None,
+        claude_relay_terminal: None,
+        claude_relay_progress_seconds: default_claude_relay_progress_seconds(),
         assistant_provider_id: default_assistant_provider_id(),
         assistant_last_cloud_provider_id: Some(default_assistant_provider_id()),
         assistant_models: {
@@ -7673,6 +7697,22 @@ mod tests {
             .expect("all AppSettings fields need serde defaults (container serde(default))");
         assert!(settings.push_to_talk);
         assert!(!settings.audio_feedback);
+    }
+
+    #[test]
+    fn settings_without_claude_relay_load_with_relay_off() {
+        let mut stored = default_settings_json();
+        let fields = stored.as_object_mut().expect("settings are an object");
+        fields.retain(|key, _| !key.starts_with("claude_relay_"));
+        fields.insert("assistant_enabled".into(), serde_json::json!(false));
+
+        let settings: AppSettings = serde_json::from_value(stored).expect("legacy settings load");
+        assert!(!settings.assistant_enabled);
+        assert!(!settings.claude_relay_enabled);
+        assert_eq!(settings.claude_relay_port, 7860);
+        assert_eq!(settings.claude_relay_projects_dir, None);
+        assert_eq!(settings.claude_relay_terminal, None);
+        assert_eq!(settings.claude_relay_progress_seconds, 30);
     }
 
     /// The #1631 scenario: a single unknown enum variant used to fail the whole

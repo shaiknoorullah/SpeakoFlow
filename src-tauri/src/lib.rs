@@ -7,6 +7,7 @@ mod audio_tags;
 pub mod audio_toolkit;
 mod autolearn;
 mod catalog;
+mod claude_relay;
 pub mod cli;
 mod clipboard;
 mod commands;
@@ -1260,6 +1261,14 @@ pub fn run(cli_args: CliArgs) {
             voice_conversation::assistant_conversation_discuss,
             voice_conversation::assistant_conversation_set_speaker,
             voice_conversation::assistant_conversation_dictation_active,
+            claude_relay::claude_relay_status,
+            claude_relay::set_claude_relay_enabled,
+            claude_relay::set_claude_relay_port,
+            claude_relay::set_claude_relay_projects_dir,
+            claude_relay::set_claude_relay_terminal,
+            claude_relay::set_claude_relay_progress_seconds,
+            claude_relay::news::claude_relay_claim_news,
+            claude_relay::news::claude_relay_run_news,
             commands::assistant::set_assistant_max_history_messages,
             commands::assistant::set_assistant_auto_summarize,
             commands::assistant::set_assistant_web_search_enabled,
@@ -1613,6 +1622,7 @@ pub fn run(cli_args: CliArgs) {
             app.manage(TranscriptionCoordinator::new(app_handle.clone()));
             app.manage(assistant::AssistantConversation::new());
             app.manage(voice_conversation::VoiceConversation::default());
+            app.manage(claude_relay::ClaudeRelay::new(settings.claude_relay_port));
 
             initialize_core_logic(&app_handle);
 
@@ -1631,6 +1641,7 @@ pub fn run(cli_args: CliArgs) {
             // switching the assistant off to stop the panel loading must not
             // silently swallow an alarm the user is relying on.
             reminders::init(&app_handle);
+            claude_relay::init(&app_handle);
 
             // Pre-warm device enumeration on a background thread. The first
             // call starts a short-lived transcription worker that registers
