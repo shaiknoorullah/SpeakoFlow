@@ -2583,7 +2583,9 @@
       "send": "傳送",
       "cancel": "取消",
       "calls": "Claude Code 活動",
-      "dismiss": "關閉"
+      "dismiss": "關閉",
+      "resume": "繼續此資料夾中的上一次對話。",
+      "more": "捲動到任務結尾後即可傳送。"
     }
   },
   "nav": {

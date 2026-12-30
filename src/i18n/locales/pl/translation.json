@@ -2637,7 +2637,9 @@
       "send": "Wyślij",
       "cancel": "Anuluj",
       "calls": "Aktywność Claude Code",
-      "dismiss": "Zamknij"
+      "dismiss": "Zamknij",
+      "resume": "Kontynuuje ostatnią rozmowę w tym folderze.",
+      "more": "Przewiń do końca zadania, aby je wysłać."
     }
   },
   "nav": {

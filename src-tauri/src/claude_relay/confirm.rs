@@ -14,6 +14,10 @@ use std::{
 
 pub const EXPIRY: Duration = Duration::from_secs(120);
 
+/// A longer task may not be fully visible on the card, so it takes a click.
+const SPOKEN_MAX_CHARS: usize = 300;
+const SPOKEN_MAX_LINES: usize = 6;
+
 /// The link a proposal was made for. A relink gets a new queue, so it no longer
 /// matches even under the same id and name.
 #[derive(Clone)]
@@ -50,6 +54,8 @@ pub struct ConfirmView {
     pub kind: ConfirmKind,
     pub target: String,
     pub task: String,
+    /// Opening would continue the folder's last conversation.
+    pub resume: bool,
     pub expires_in_ms: u32,
 }
 
@@ -125,6 +131,7 @@ impl Confirmations {
             kind: p.kind(),
             target: p.target_name(),
             task: p.task.clone(),
+            resume: matches!(p.action, PendingAction::Open { resume: true, .. }),
             expires_in_ms: p.expires.saturating_duration_since(now).as_millis() as u32,
         })
     }
@@ -158,8 +165,21 @@ impl Confirmations {
     ) -> Option<(u32, String)> {
         let pending = self.current(now)?;
         let proposed = pending.voice?;
-        (!over_playback && utterance.session == proposed.session && utterance.turn > proposed.turn)
+        let short = pending.task.chars().count() <= SPOKEN_MAX_CHARS
+            && pending.task.lines().count() <= SPOKEN_MAX_LINES;
+        (short
+            && !over_playback
+            && utterance.session == proposed.session
+            && utterance.turn > proposed.turn)
             .then(|| (pending.id, pending.task.clone()))
+    }
+
+    /// The conversation moved on, so a later "yes" may be answering something
+    /// else. From here only the card's buttons decide.
+    pub fn button_only(&mut self) {
+        if let Some(pending) = self.pending.as_mut() {
+            pending.voice = None;
+        }
     }
 
     pub fn cancel(&mut self, id: u32) -> bool {
@@ -199,14 +219,25 @@ pub fn spoken_answer(transcript: &str) -> Option<SpokenAnswer> {
     }
 }
 
-/// Invisible direction and tag characters could make the card read differently
-/// from what is sent, so they never enter a proposal.
+/// Invisible direction, tag and control characters could make the card read
+/// differently from what is sent, and runs of blank lines could push part of it
+/// out of view, so neither enters a proposal.
 pub fn visible(text: &str) -> String {
-    text.chars()
+    let shown: String = text
+        .chars()
         .filter(|c| {
             !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}')
+                && (!c.is_control() || matches!(c, '\n' | '\t'))
         })
-        .collect()
+        .collect();
+    let mut lines: Vec<&str> = Vec::new();
+    for line in shown.split('\n') {
+        let blank = line.trim().is_empty();
+        if !blank || lines.last().is_some_and(|last| !last.is_empty()) {
+            lines.push(if blank { "" } else { line });
+        }
+    }
+    lines.join("\n").trim_end().to_owned()
 }
 
 #[cfg(test)]
@@ -303,6 +334,34 @@ mod tests {
         ] {
             assert_eq!(spoken_answer(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_spoken_answer_stops_counting_once_the_conversation_moves_on() {
+        let now = Instant::now();
+        let mut c = Confirmations::default();
+        let id = c.propose(target(), "run".into(), Some(turn(4)), now);
+        c.button_only();
+        assert_eq!(c.heard(turn(6), false, now), None);
+        assert!(c.take(id, "run", now).is_ok());
+    }
+
+    #[test]
+    fn a_task_too_long_to_see_at_once_takes_a_click() {
+        let now = Instant::now();
+        let mut c = Confirmations::default();
+        for task in ["x".repeat(SPOKEN_MAX_CHARS + 1), "a\n".repeat(8)] {
+            c.propose(target(), task, Some(turn(4)), now);
+            assert_eq!(c.heard(turn(5), false, now), None);
+        }
+    }
+
+    #[test]
+    fn blank_runs_and_control_characters_are_removed() {
+        assert_eq!(
+            visible("run tests\r\n\n\n  \n\n\u{1b}and push\n\n"),
+            "run tests\n\nand push"
+        );
     }
 
     #[test]

@@ -2601,7 +2601,9 @@
       "send": "Send",
       "cancel": "Cancel",
       "calls": "Claude Code activity",
-      "dismiss": "Dismiss"
+      "dismiss": "Dismiss",
+      "resume": "Continues the last conversation in this folder.",
+      "more": "Scroll to the end of the task to send it."
     }
   },
   "nav": {

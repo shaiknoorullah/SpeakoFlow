@@ -2619,7 +2619,9 @@
       "send": "Enviar",
       "cancel": "Cancelar",
       "calls": "Atividade do Claude Code",
-      "dismiss": "Dispensar"
+      "dismiss": "Dispensar",
+      "resume": "Continua a última conversa nesta pasta.",
+      "more": "Role até o fim da tarefa para enviá-la."
     }
   },
   "nav": {

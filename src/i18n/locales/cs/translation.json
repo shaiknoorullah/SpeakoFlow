@@ -2637,7 +2637,9 @@
       "send": "Odeslat",
       "cancel": "Zrušit",
       "calls": "Aktivita Claude Code",
-      "dismiss": "Zavřít"
+      "dismiss": "Zavřít",
+      "resume": "Pokračuje v poslední konverzaci v této složce.",
+      "more": "Pro odeslání projděte úkol až na konec."
     }
   },
   "nav": {

@@ -4933,7 +4933,11 @@ export type ConfirmKind = "send" | "replace" | "open"
 /**
  * What the panel shows. `task` is exactly the text that would be sent.
  */
-export type ConfirmView = { id: number; kind: ConfirmKind; target: string; task: string; expires_in_ms: number }
+export type ConfirmView = { id: number; kind: ConfirmKind; target: string; task: string;
+/**
+ * Opening would continue the folder's last conversation.
+ */
+resume: boolean; expires_in_ms: number }
 export type ClaudeRelayStatus = { state: ClaudeRelayState; port: number; detail: string | null; sessions: ClaudeRelaySession[] }
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 /**

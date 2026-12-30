@@ -2583,7 +2583,9 @@
       "send": "Gửi",
       "cancel": "Hủy",
       "calls": "Hoạt động Claude Code",
-      "dismiss": "Đóng"
+      "dismiss": "Đóng",
+      "resume": "Tiếp tục cuộc trò chuyện gần nhất trong thư mục này.",
+      "more": "Cuộn đến cuối nhiệm vụ để gửi."
     }
   },
   "nav": {

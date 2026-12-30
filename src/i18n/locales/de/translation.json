@@ -2601,7 +2601,9 @@
       "send": "Senden",
       "cancel": "Abbrechen",
       "calls": "Claude-Code-Aktivität",
-      "dismiss": "Schließen"
+      "dismiss": "Schließen",
+      "resume": "Setzt die letzte Unterhaltung in diesem Ordner fort.",
+      "more": "Zum Senden bis zum Ende der Aufgabe scrollen."
     }
   },
   "nav": {

@@ -2583,7 +2583,9 @@
       "send": "보내기",
       "cancel": "취소",
       "calls": "Claude Code 활동",
-      "dismiss": "닫기"
+      "dismiss": "닫기",
+      "resume": "이 폴더의 마지막 대화를 이어갑니다.",
+      "more": "보내려면 작업 끝까지 스크롤하세요."
     }
   },
   "nav": {

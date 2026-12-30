@@ -2619,7 +2619,9 @@
       "send": "Envoyer",
       "cancel": "Annuler",
       "calls": "Activité de Claude Code",
-      "dismiss": "Fermer"
+      "dismiss": "Fermer",
+      "resume": "Reprend la dernière conversation de ce dossier.",
+      "more": "Faites défiler jusqu'à la fin de la tâche pour l'envoyer."
     }
   },
   "nav": {

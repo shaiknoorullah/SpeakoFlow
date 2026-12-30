@@ -2619,7 +2619,9 @@
       "send": "Invia",
       "cancel": "Annulla",
       "calls": "Attività di Claude Code",
-      "dismiss": "Chiudi"
+      "dismiss": "Chiudi",
+      "resume": "Continua l'ultima conversazione in questa cartella.",
+      "more": "Scorri fino alla fine dell'attività per inviarla."
     }
   },
   "nav": {

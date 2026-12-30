@@ -2601,7 +2601,9 @@
       "send": "Gönder",
       "cancel": "İptal",
       "calls": "Claude Code etkinliği",
-      "dismiss": "Kapat"
+      "dismiss": "Kapat",
+      "resume": "Bu klasördeki son konuşmayı sürdürür.",
+      "more": "Göndermek için görevin sonuna kadar kaydırın."
     }
   },
   "nav": {

@@ -82,6 +82,16 @@ pub fn request_content(message: &ChatMessage) -> String {
     }
 }
 
+/// Models that search the web on the provider's side, where no tool call of
+/// ours shows it. Matching too much only costs a confirmation.
+pub fn searches_server_side(provider_id: &str, model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    provider_id == "perplexity"
+        || model.ends_with(":online")
+        || model.contains("sonar")
+        || model.contains("search")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +194,18 @@ mod tests {
         let loaded: Vec<ChatMessage> = serde_json::from_str(old).unwrap();
         assert_eq!(loaded[0].provenance, None);
         assert_eq!(serde_json::to_string(&loaded).unwrap(), old);
+    }
+
+    #[test]
+    fn server_side_search_is_recognised_by_provider_or_model() {
+        for (provider, model) in [
+            ("perplexity", "any"),
+            ("openrouter", "vendor/model:online"),
+            ("openrouter", "perplexity/sonar-pro"),
+            ("openai", "gpt-4o-search-preview"),
+        ] {
+            assert!(searches_server_side(provider, model), "{model}");
+        }
+        assert!(!searches_server_side("openai", "gpt-4o-mini"));
     }
 }

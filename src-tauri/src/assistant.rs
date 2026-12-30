@@ -4468,6 +4468,20 @@ async fn run_assistant_turn_inner(
         || !files.is_empty()
         || user_text.contains(SELECTION_OPEN);
     trust.taint_if(outside_input || turn_meeting.is_some());
+    trust.taint_if(crate::claude_relay::trust::searches_server_side(
+        &provider.id,
+        &model,
+    ));
+    // A proposal still waiting stops taking spoken answers once another turn
+    // runs.
+    if let Some(relay) = app.try_state::<ClaudeRelay>() {
+        relay
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .confirm
+            .button_only();
+    }
     let user_provenance = relay_on.then_some(if outside_input {
         Provenance::Untrusted
     } else {
@@ -4626,6 +4640,9 @@ async fn run_assistant_turn_inner(
         //    on, not incognito, and something relevant was selected.
         if !is_news {
             if let Some(block) = crate::memory::build_memory_block(&settings, &user_text) {
+                // Learned from past conversations, whose origin it does not
+                // record.
+                trust.taint_if(true);
                 sections.push(block);
             }
         }
@@ -4818,9 +4835,6 @@ async fn run_assistant_turn_inner(
         );
         fallback
     });
-
-    // Server-side search only runs on the plain (tool-free) request.
-    trust.taint_if(web_via_online && tool_capabilities.is_none());
 
     emit_state(&app, "thinking");
 
@@ -5311,6 +5325,8 @@ async fn run_assistant_turn_inner(
                 buffer.clear();
             }
             emit_state(&app, "thinking");
+            // This request is the one that can search server-side.
+            trust.taint_if(web_via_online);
             let retry_fut = llm_client::send_chat_stream(
                 &provider,
                 api_key.clone(),
@@ -5672,7 +5688,13 @@ pub async fn run_summarize_turn(app: AppHandle) {
             }
             kept.push(message);
         }
-        summary_provenance = relay_on.then(|| trust::combined(history.iter()));
+        summary_provenance = relay_on.then(|| {
+            if trust::searches_server_side(&provider.id, &model) {
+                Provenance::Untrusted
+            } else {
+                trust::combined(history.iter())
+            }
+        });
         for message in kept.into_iter().rev() {
             let content = if relay_on {
                 trust::request_content(message)
@@ -5911,6 +5933,11 @@ async fn run_auto_summarize(app: AppHandle, from: usize, to: usize) {
                     (!existing_summary.trim().is_empty()).then_some(()),
                     trust::combined(slice.iter()),
                 );
+                let merged = if trust::searches_server_side(&provider.id, &model) {
+                    Provenance::Untrusted
+                } else {
+                    merged
+                };
                 conversation.set_summary_provenance(Some(merged));
                 conversation.store_rolling_summary(text, to.min(len));
                 debug!(

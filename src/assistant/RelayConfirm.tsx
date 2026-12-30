@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -36,6 +42,14 @@ const TITLES = {
   open: "assistant.relayConfirm.titleOpen",
 } as const;
 
+/** The backend takes no spoken yes for more than this (`confirm.rs`). */
+const speakable = (task: string) =>
+  [...task].length <= 300 && task.split("\n").length <= 6;
+
+/** Whether nothing of the task is still below the fold. */
+const atEnd = (box: HTMLElement) =>
+  box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
+
 export interface RelayConfirmProps {
   /** A live call also takes a spoken answer. */
   spoken: boolean;
@@ -59,6 +73,9 @@ export function RelayConfirm({
   const [calls, setCalls] = useState<RelayCall[]>([]);
   const [armed, setArmed] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The id whose whole task has been on screen.
+  const [read, setRead] = useState<number | null>(null);
+  const exact = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -97,6 +114,13 @@ export function RelayConfirm({
     if (id === undefined) return;
     const timer = setTimeout(() => setArmed(true), CONFIRM_ARM_MS);
     return () => clearTimeout(timer);
+  }, [id]);
+
+  useLayoutEffect(() => {
+    if (id === undefined) return;
+    const box = exact.current;
+    if (box) box.scrollTop = 0;
+    setRead(!box || atEnd(box) ? id : null);
   }, [id]);
 
   const send = useCallback(async () => {
@@ -153,10 +177,27 @@ export function RelayConfirm({
         >
           <div className="relay-head">{t(TITLES[view.kind])}</div>
           <div className="relay-target">{view.target}</div>
-          <pre className="relay-task relay-exact">{view.task}</pre>
+          <pre
+            ref={exact}
+            className="relay-task relay-exact"
+            tabIndex={0}
+            onScroll={(e) => {
+              if (atEnd(e.currentTarget)) setRead(view.id);
+            }}
+          >
+            {view.task}
+          </pre>
+          {view.resume && (
+            <p className="relay-note">{t("assistant.relayConfirm.resume")}</p>
+          )}
+          {read !== view.id && (
+            <p className="relay-note">{t("assistant.relayConfirm.more")}</p>
+          )}
           <p className="relay-note">
             {t("assistant.relayConfirm.why")}
-            {spoken && ` ${t("assistant.relayConfirm.spoken")}`}
+            {spoken &&
+              speakable(view.task) &&
+              ` ${t("assistant.relayConfirm.spoken")}`}
           </p>
           <div className="relay-actions">
             <button type="button" className="relay-button" onClick={cancel}>
@@ -165,7 +206,7 @@ export function RelayConfirm({
             <button
               type="button"
               className="relay-button primary"
-              disabled={!armed}
+              disabled={!armed || read !== view.id}
               onClick={() => void send()}
             >
               {t("assistant.relayConfirm.send")}

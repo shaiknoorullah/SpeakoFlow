@@ -33,6 +33,7 @@ const view = (id: number, task: string) => ({
   kind: "send",
   target: "shop",
   task,
+  resume: false,
   expires_in_ms: 1000,
 });
 
@@ -98,4 +99,26 @@ test("every Claude Code call is listed with its task and session", () => {
   ]);
   for (const part of ["shop", "run tests", "api", "then lint"])
     expect(text()).toContain(part);
+});
+
+test("a task longer than the card must be scrolled through before Send", async () => {
+  const box = { scrollTop: 0, clientHeight: 100, scrollHeight: 900 };
+  act(() => renderer.unmount());
+  await act(async () => {
+    renderer = create(
+      <RelayConfirm spoken align="bottom" backend={backend} />,
+      { createNodeMock: () => box },
+    );
+  });
+  emit("claude-relay-confirm", view(7, "run\n".repeat(40)));
+  act(() => jest.advanceTimersByTime(CONFIRM_ARM_MS));
+  const send = () => button("assistant.relayConfirm.send");
+  expect(send().props.disabled).toBe(true);
+  expect(text()).not.toContain("assistant.relayConfirm.spoken");
+  act(() =>
+    renderer.root
+      .findByType("pre")
+      .props.onScroll({ currentTarget: { ...box, scrollTop: 800 } }),
+  );
+  expect(send().props.disabled).toBe(false);
 });

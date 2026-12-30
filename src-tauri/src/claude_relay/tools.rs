@@ -4,7 +4,7 @@ use super::{
     sessions::{Session, ABORT, TASK},
     ClaudeRelay, RelayData, Shared,
 };
-use crate::voice_conversation::VoiceTicket;
+use crate::{assistant::AssistantConversation, voice_conversation::VoiceTicket};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
@@ -200,6 +200,8 @@ pub async fn execute(
         return format!("{prefix}: Claude Code relay unavailable");
     };
     let shared = relay.shared.clone();
+    // A proposal must not outlive the conversation that asked for it.
+    let epoch = app.state::<AssistantConversation>().epoch();
     let result = match action {
         action @ (Action::Send(_) | Action::Stop(_)) => propose_in_call(app, |voice| {
             send_or_stop(&shared, action, tainted, voice, Instant::now())
@@ -209,14 +211,13 @@ pub async fn execute(
             // Reading the project folders is disk work.
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
+                // Read the folders before holding the call's turn still.
+                let target = resolve_folder(&shared, &arguments.folder, projects.as_deref())?;
                 propose_in_call(&app, |voice| {
-                    propose_open(
-                        &shared,
-                        arguments,
-                        projects.as_deref(),
-                        voice,
-                        Instant::now(),
-                    )
+                    if app.state::<AssistantConversation>().epoch() != epoch {
+                        return Err("not opened: the conversation was closed".into());
+                    }
+                    propose_open(&shared, target, arguments, voice, Instant::now())
                 })
             })
             .await
@@ -448,12 +449,12 @@ fn propose_replace(
 
 fn propose_open(
     shared: &Shared,
+    target: FolderTarget,
     arguments: OpenArgs,
-    projects: Option<&str>,
     voice: Option<VoiceTicket>,
     now: Instant,
 ) -> Result<String, String> {
-    let FolderTarget { folder, generation } = resolve_folder(shared, &arguments.folder, projects)?;
+    let FolderTarget { folder, generation } = target;
     let task = confirm::visible(arguments.task.trim());
     let mut data = shared.lock().unwrap_or_else(|e| e.into_inner());
     data.confirm.propose(
@@ -1032,12 +1033,12 @@ mod tests {
         let propose = || {
             propose_open(
                 &shared,
+                resolve_folder(&shared, "shop", Some(&projects))?,
                 OpenArgs {
                     folder: "shop".into(),
                     task: "fix it".into(),
                     resume: false,
                 },
-                Some(&projects),
                 None,
                 Instant::now(),
             )

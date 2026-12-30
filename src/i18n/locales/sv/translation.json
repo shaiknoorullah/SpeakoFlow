@@ -2601,7 +2601,9 @@
       "send": "Skicka",
       "cancel": "Avbryt",
       "calls": "Aktivitet i Claude Code",
-      "dismiss": "Stäng"
+      "dismiss": "Stäng",
+      "resume": "Fortsätter den senaste konversationen i den här mappen.",
+      "more": "Rulla till slutet av uppgiften för att skicka den."
     }
   },
   "nav": {
