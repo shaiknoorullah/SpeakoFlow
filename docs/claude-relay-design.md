@@ -77,7 +77,7 @@ transcript, never by the model: the whole utterance must be `yes`,
 belong to a later turn of the call that made the proposal and must not overlap
 the app's own voice or the second after it. Any other turn that runs first, a
 typed message or a news narration included, leaves only the buttons, and so does
-a task over 300 characters or 6 lines. The overlap is what which the webview reports in
+a task over 300 characters or 6 lines. The webview reports the overlap in
 `x-voice-over-playback`. A missing header counts as overlapping. The model has
 no tool or argument that confirms anything.
 
