@@ -5,10 +5,12 @@ import type { RealTimeVADOptions } from "@ricky0123/vad-web";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((r, j) => {
     resolve = r;
+    reject = j;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 const events = new Map<string, (event: { payload: unknown }) => void>();
 const calls: { command: string; args: unknown }[] = [];
@@ -814,6 +816,34 @@ describe("hands-free session lifecycle", () => {
     });
     expect(voice.phase).toBe("listening");
   });
+  test("a ticketed user error does not finish generation or synthesis", async () => {
+    relayEnabled = true;
+    await act(async () => renderer.update(<Harness />));
+    const pending = deferred<unknown>();
+    audioTurn = pending.promise;
+    await act(async () => voice.start());
+    await speak();
+    const ticket = { session: 1, turn: 1 };
+    await emit("assistant-conversation-audio-begin", { ticket, epoch: 7 });
+    await emit("assistant-error", {
+      code: "provider",
+      detail: "previous turn failed",
+      ticket: { ...ticket, turn: 0 },
+    });
+    expect(voice.error).toBeNull();
+    await emit("assistant-error", {
+      code: "provider",
+      detail: "this turn failed",
+      ticket,
+    });
+    expect(voice.error?.detail).toBe("this turn failed");
+    expect(voice.phase).toBe("responding");
+    await emit("assistant-conversation-audio-end", { ticket, epoch: 7 });
+    expect(voice.phase).toBe("responding");
+    await act(async () => pending.resolve(undefined));
+    expect(voice.phase).toBe("listening");
+    expect(voice.open).toBe(true);
+  });
 });
 
 /**
@@ -1029,6 +1059,27 @@ describe("relay news polling", () => {
     await tickNews();
     expect(voice.error?.detail).toContain("news failed");
     expect(voice.open).toBe(true);
+  });
+  test("a failed news run waits for its local synthesis end", async () => {
+    const ticket = { session: 1, turn: 1 };
+    const epoch = 2 ** 52;
+    const pending = deferred<unknown>();
+    newsClaim = { kind: "Claimed", ticket };
+    newsRun = pending.promise;
+    await enableNews();
+    for (let i = 0; i < 3; i++) await tickNews();
+    await emit("assistant-conversation-local", {
+      ticket,
+      epoch,
+      kind: "begin",
+    });
+    await act(async () => pending.reject("news failed during synthesis"));
+    expect(voice.phase).toBe("responding");
+    expect(voice.error?.detail).toContain("news failed during synthesis");
+    await act(async () => voice.browserSink.finish(epoch - 1));
+    expect(voice.phase).toBe("responding");
+    await act(async () => voice.browserSink.finish(epoch));
+    expect(voice.phase).toBe("listening");
   });
   test("a send in flight blocks claims", async () => {
     const pending = deferred<unknown>();

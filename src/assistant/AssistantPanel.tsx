@@ -35,6 +35,7 @@ import { answerHtml, copyAnswer, loadAnswerRenderer } from "./richAnswer";
 import { parseKokoroDevice, useLocalVoiceStatus } from "./localVoice";
 import { usePanelHitRegion, useSuppressContextMenu } from "./hitRegion";
 import { useVoiceConversation } from "./useVoiceConversation";
+import type { VoiceTicket } from "./conversationPolicy";
 import { CallSurface, MeetingStarter } from "./CallBar";
 import { useCallForm } from "./useCallForm";
 import { AssistantProfilePicker } from "./AssistantProfilePicker";
@@ -805,11 +806,17 @@ const AssistantPanel: React.FC = () => {
       );
 
       track(
-        await listen<{ code: string; detail: string }>(
+        await listen<{ code: string; detail: string; ticket?: VoiceTicket }>(
           "assistant-error",
           (e) => {
+            const { ticket, code } = e.payload;
+            if (ticket && !voiceRef.current.isCurrentTurn(ticket)) return;
             setError({ code: e.payload.code, detail: e.payload.detail });
-            if (!(voiceRef.current.open && relayEnabledRef.current))
+            if (
+              ticket
+                ? code !== "tts"
+                : !(voiceRef.current.open && relayEnabledRef.current)
+            )
               resetStream();
           },
         ),

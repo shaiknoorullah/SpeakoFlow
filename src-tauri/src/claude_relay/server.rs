@@ -70,6 +70,18 @@ impl ServerHandle {
         self.port
     }
 
+    pub(super) fn generation(&self) -> tokio::task::Id {
+        self.serve.id()
+    }
+
+    pub(super) fn stopping(&self) -> bool {
+        *self.shutdown.borrow()
+    }
+
+    pub(super) fn subscribe_to_shutdown(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
     /// Wake long-polls before joining the listener and pruner.
     pub async fn stop(mut self) {
         self.shutdown.send_replace(true);
@@ -151,10 +163,12 @@ pub(crate) async fn start_with_poll(
         .layer(middleware::from_fn_with_state(service.clone(), guard))
         .with_state(service);
     let prune = tokio::spawn(prune_sessions(state.clone(), stopped.clone()));
+    let serve_shutdown = shutdown.clone();
     let serve = tokio::spawn(async move {
         let _ = axum::serve(listener, routes)
             .with_graceful_shutdown(wait_for_shutdown(stopped))
             .await;
+        serve_shutdown.send_replace(true);
         clear_sessions(&state);
     });
     Ok(ServerHandle {

@@ -1,8 +1,13 @@
 //! Opt-in, panel-owned hands-free sessions. Session/turn tickets make late STT
 //! results and synthesized audio harmless after interruption, mute, or End.
 use crate::assistant::{self, AssistantConversation};
+use crate::claude_relay::{
+    news::{NewsClaim, Retry, CLAIM_TIMEOUT},
+    ClaudeRelay, Shared,
+};
 use crate::managers::transcription::TranscriptionManager;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// What the app knows that the model cannot infer from the transcript alone:
@@ -49,6 +54,9 @@ struct Session {
     serial: u32,
     ticket: Option<VoiceTicket>,
     submitted: Option<VoiceTicket>,
+    // Until this turn appends something, the last assistant bubble is an
+    // unrelated reply. In particular, audio-begin can precede a provider error.
+    unanswered_news: Option<VoiceTicket>,
     /// Speech that was transcribed for a turn which no longer exists, because
     /// the user carried on talking before it could be asked. It is still
     /// something they said, so it waits here for the next turn instead of being
@@ -83,6 +91,9 @@ impl VoiceConversation {
             .map(|mut s| {
                 if s.ticket != Some(ticket) || s.submitted == Some(ticket) {
                     return false;
+                }
+                if s.unanswered_news != Some(ticket) {
+                    s.unanswered_news = None;
                 }
                 s.submitted = Some(ticket);
                 true
@@ -454,17 +465,37 @@ pub fn end(app: &AppHandle) {
     end_session(app, None);
 }
 
+/// Pagehide IPC can be lost on reload. Only end the call observed at unload.
+pub(crate) fn end_panel_session(app: &AppHandle) {
+    let Some(voice) = app.try_state::<VoiceConversation>() else {
+        return;
+    };
+    let ticket = voice
+        .session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .ticket;
+    if let Some(ticket) = ticket {
+        end_session(app, Some(ticket.session));
+    }
+}
+
 fn end_session(app: &AppHandle, expected_session: Option<u32>) {
     let Some(voice) = app.try_state::<VoiceConversation>() else {
         return;
     };
-    let ended = voice.session.lock().ok().and_then(|mut s| {
+    let ended = {
+        let mut s = voice.session.lock().unwrap_or_else(|e| e.into_inner());
         if expected_session.is_some_and(|id| s.ticket.is_none_or(|t| t.session != id)) {
-            return None;
+            return;
         }
-        let ticket = s.ticket.take()?;
-        Some((ticket, s.started.take(), std::mem::take(&mut s.turns)))
-    });
+        s.ticket.take().map(|ticket| {
+            let relay = app.state::<ClaudeRelay>();
+            let mut data = relay.shared.lock().unwrap_or_else(|e| e.into_inner());
+            data.news.on_call_ended(ticket.session);
+            (ticket, s.started.take(), std::mem::take(&mut s.turns))
+        })
+    };
     if let Some((ticket, started, turns)) = ended {
         if let Some((at, started_at)) = started.filter(|_| turns > 0) {
             crate::insights::record_call(app, started_at, at.elapsed());
@@ -508,6 +539,16 @@ fn end_session(app: &AppHandle, expected_session: Option<u32>) {
 /// readable — but a later turn must not treat it as delivered. Returns whether
 /// anything changed, so callers only pay for an emit + save when it did.
 fn mark_last_reply_interrupted(app: &AppHandle) -> bool {
+    if app
+        .state::<VoiceConversation>()
+        .session
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .unanswered_news
+        .is_some()
+    {
+        return false;
+    }
     let marked = app
         .state::<AssistantConversation>()
         .messages
@@ -594,6 +635,7 @@ pub async fn assistant_conversation_start(app: AppHandle) -> Result<VoiceTicket,
             turn: 0,
         };
         s.ticket = Some(ticket);
+        s.unanswered_news = None;
         s.carried.clear();
         s.carried_at = None;
         s.speaker_on = settings.assistant_tts_enabled;
@@ -615,6 +657,14 @@ pub async fn assistant_conversation_start(app: AppHandle) -> Result<VoiceTicket,
     // the frontend fires an unawaited `end()` immediately before `start()`, so
     // that race is reachable rather than hypothetical.
     assistant::reset_conversation_for_new_exchange(&app);
+    {
+        let s = voice.session.lock().unwrap_or_else(|e| e.into_inner());
+        if s.ticket.is_some_and(|t| t.session == ticket.session) {
+            let relay = app.state::<ClaudeRelay>();
+            let mut data = relay.shared.lock().unwrap_or_else(|e| e.into_inner());
+            data.attach_call(ticket.session);
+        }
+    }
     // Voice has its own window size (see `assistant::enter_conversation_size`).
     // Do this with the ticket in hand so the orb view is never laid out inside
     // a window still sized for the message list.
@@ -673,6 +723,115 @@ pub async fn assistant_conversation_interrupt(
         mark_last_reply_interrupted(&app);
     }
     Ok(ticket)
+}
+
+/// Compare and advance under one voice lock. Never wait behind STT, and
+/// never carry a processing guard across the round trip to the panel.
+pub(crate) fn claim_news(app: &AppHandle, session: u32, expected_turn: u32) -> NewsClaim {
+    let voice = app.state::<VoiceConversation>();
+    let relay = app.state::<ClaudeRelay>();
+    let result = {
+        let processing = voice.processing.try_lock();
+        let mut s = voice.session.lock().unwrap_or_else(|e| e.into_inner());
+        let busy = processing.is_err() || app.state::<AssistantConversation>().is_busy();
+        let held = dictation_holds_mic();
+        let mut data = relay.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let interval = data
+            .listening()
+            .then(|| Duration::from_secs(data.progress_seconds.into()));
+        let result = data.news.compare_and_reserve(
+            &mut s.ticket,
+            VoiceTicket {
+                session,
+                turn: expected_turn,
+            },
+            busy,
+            held,
+            interval,
+            Instant::now(),
+        );
+        if let NewsClaim::Claimed { ticket } = result {
+            s.unanswered_news = Some(ticket);
+        }
+        result
+    };
+    if matches!(result, NewsClaim::Claimed { .. }) {
+        let shared = relay.shared.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(CLAIM_TIMEOUT).await;
+            let mut data = shared.lock().unwrap_or_else(|e| e.into_inner());
+            data.news.expire(Instant::now());
+        });
+    }
+    result
+}
+
+/// Only the invocation that moved the reservation to running owns settlement.
+/// Dropping its future (including during model load) also releases the batch.
+struct RunningNews {
+    shared: Shared,
+    ticket: VoiceTicket,
+    retry: Option<Retry>,
+}
+
+impl Drop for RunningNews {
+    fn drop(&mut self) {
+        let mut data = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        match self.retry {
+            None => data.news.complete(self.ticket, now),
+            Some(_) if !data.listening() => data.news.requeue(self.ticket, Retry::Superseded, now),
+            Some(reason) => data.news.requeue(self.ticket, reason, now),
+        }
+    }
+}
+
+/// Run only after the webview has installed the reserved audio ticket.
+pub(crate) async fn run_news(app: AppHandle, ticket: VoiceTicket) -> Result<(), String> {
+    let voice = app.state::<VoiceConversation>();
+    let Ok(_processing) = voice.processing.try_lock() else {
+        return Ok(());
+    };
+    let shared = app.state::<ClaudeRelay>().shared.clone();
+    let items = {
+        let s = voice.session.lock().unwrap_or_else(|e| e.into_inner());
+        if app.state::<AssistantConversation>().is_busy() || dictation_holds_mic() {
+            return Ok(());
+        }
+        let mut data = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if !data.listening() {
+            return Ok(());
+        }
+        let Some(items) = data.news.begin_if_current(ticket, s.ticket, Instant::now()) else {
+            return Ok(());
+        };
+        items
+    };
+    let mut running = RunningNews {
+        shared,
+        ticket,
+        retry: Some(Retry::Superseded),
+    };
+    if !voice.claim(ticket) || !voice.is_current(ticket) {
+        return Ok(());
+    }
+    match assistant::run_news_turn(app.clone(), ticket, items).await {
+        assistant::NewsOutcome::Recorded => {
+            running.retry = None;
+            let mut s = voice.session.lock().unwrap_or_else(|e| e.into_inner());
+            if s.unanswered_news == Some(ticket) {
+                s.unanswered_news = None;
+            }
+        }
+        assistant::NewsOutcome::Failed(error)
+            if voice.is_current(ticket) && !app.state::<AssistantConversation>().is_cancelled() =>
+        {
+            running.retry = Some(Retry::Failed);
+            return Err(error);
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Raw little-endian mono f32 PCM at 16 kHz. Binary IPC avoids expanding every

@@ -1773,6 +1773,15 @@ pub(crate) fn release_before_exit(app: &AppHandle) {
     // quit may still be waiting for the settings writer thread, and a logout or
     // shutdown can end the process before the steps below finish.
     settings::flush_settings();
+    // Let the listener wake pending polls and release the port. Exit can also
+    // run on a blocking runtime thread during an update.
+    let (done, stopped) = std::sync::mpsc::channel();
+    let relay_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        claude_relay::shutdown(&relay_app).await;
+        let _ = done.send(());
+    });
+    let _ = stopped.recv_timeout(std::time::Duration::from_secs(2));
     // Other audio a recording (or the ducking preview) lowered or muted comes
     // back, or quitting mid-dictation would leave the computer quiet. Bounded
     // to a second; the fade back up takes a fifth of one.

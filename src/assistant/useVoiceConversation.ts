@@ -1054,6 +1054,11 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
   }, []);
 
   const clearError = useCallback(() => setError(null), []);
+  const isCurrentTurn = useCallback(
+    (ticket: VoiceTicket) =>
+      sameVoiceTicket(sessionRef.current?.ticket ?? null, ticket),
+    [],
+  );
 
   useEffect(() => {
     sessionRef.current?.vad?.setOptions({ redemptionMs: TURN_PAUSE_MS[pace] });
@@ -1123,7 +1128,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           "assistant-conversation-audio",
           ({ payload }) => {
             const s = current(payload.ticket);
-            if (!s) return;
+            if (!s || (s.epoch !== null && s.epoch !== payload.epoch)) return;
             s.epoch = payload.epoch;
             s.synthesisDone = false;
             s.audio.begin(payload.epoch);
@@ -1139,8 +1144,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
                 // ConversationAudio already isolates the failure so later chunks
                 // still play; tearing the call down over it lost the session.
                 const session = current(payload.ticket);
-                if (session)
-                  recover({ code: "playback", detail: String(cause) }, session);
+                if (session?.epoch === payload.epoch)
+                  setError({ code: "playback", detail: String(cause) });
               })
               .finally(() => {
                 s.decoding--;
@@ -1178,8 +1183,11 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
               .beginLocal(payload.epoch)
               .catch((cause) => {
                 const session = current(payload.ticket);
-                if (session)
-                  recover({ code: "playback", detail: String(cause) }, session);
+                if (session?.epoch === payload.epoch) {
+                  session.synthesisDone = true;
+                  setError({ code: "playback", detail: String(cause) });
+                  refreshPhase(session);
+                }
               });
           } else if (payload.epoch === s.epoch) {
             if (payload.kind === "chunk")
@@ -1222,17 +1230,17 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         ),
       );
       track(
-        await listen<{ code: string; detail: string }>(
+        await listen<{ code: string; detail: string; ticket?: VoiceTicket }>(
           "assistant-error",
           ({ payload }) => {
             const s = sessionRef.current;
             if (!s?.id) return;
-            // `assistant-error` is a global event with background emitters (a
-            // superseded turn's speech synthesis, TTS playback, screen capture).
-            // Only treat it as *this* turn's failure when a turn is actually in
-            // flight — otherwise a late error from work already abandoned marked
-            // the live turn finished while its reply was still being written.
+            if (payload.ticket && !sameVoiceTicket(s.ticket, payload.ticket))
+              return;
+            // The command response and the audio end event each own one gate.
+            // A provider warning or TTS failure can arrive before either.
             if (
+              payload.ticket ||
               callbacksRef.current.relayEnabled ||
               (s.turnDone && s.synthesisDone)
             ) {
@@ -1324,6 +1332,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           if (
             s.revision !== capturedRevision ||
             !quiet() ||
+            performance.now() - lastTick > 1000 ||
             performance.now() - quietSince < 1500
           )
             return;
@@ -1334,6 +1343,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           s.synthesisDone = true;
           s.epoch = null;
           s.onset = null;
+          setError(null);
           refreshPhase(s);
           const result = await commands.claudeRelayRunNews(
             claim.ticket.session,
@@ -1417,6 +1427,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
     branchConversation,
     discussMeeting,
     setComposing,
+    isCurrentTurn,
     browserSink,
   };
 }

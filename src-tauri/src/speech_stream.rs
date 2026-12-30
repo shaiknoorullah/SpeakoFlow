@@ -649,9 +649,10 @@ enum Delivery {
 pub struct SpeechPipeline {
     chunker: SpeechChunker,
     delivery: Delivery,
-    /// Cancellation epoch captured when the reply started. Everything downstream
-    /// re-checks it, so a Stop silences queued and in-flight audio alike.
+    /// Identifies audio and synthesis completion in the webview.
     epoch: u64,
+    /// Stop invalidates this even while synthesis is in flight.
+    cancel_epoch: u64,
     /// Whether any chunk was actually handed to an engine, so the caller can
     /// tell "speaking" from "there was nothing to say" (a code-only reply).
     spoke: bool,
@@ -666,6 +667,31 @@ impl SpeechPipeline {
         app: &tauri::AppHandle,
         settings: &crate::settings::AppSettings,
         epoch: u64,
+        voice_ticket: Option<crate::voice_conversation::VoiceTicket>,
+    ) -> Self {
+        Self::start(app, settings, epoch, epoch, voice_ticket)
+    }
+
+    /// Distinguish Kokoro callbacks for two news replies without stopping
+    /// playback to advance the global cancellation epoch.
+    pub fn start_for_news(
+        app: &tauri::AppHandle,
+        settings: &crate::settings::AppSettings,
+        cancel_epoch: u64,
+        ticket: crate::voice_conversation::VoiceTicket,
+    ) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        // Distinct from native playback epochs and exact in JavaScript.
+        static NEXT_NEWS_EPOCH: AtomicU64 = AtomicU64::new(1 << 52);
+        let epoch = NEXT_NEWS_EPOCH.fetch_add(1, Ordering::Relaxed);
+        Self::start(app, settings, epoch, cancel_epoch, Some(ticket))
+    }
+
+    fn start(
+        app: &tauri::AppHandle,
+        settings: &crate::settings::AppSettings,
+        epoch: u64,
+        cancel_epoch: u64,
         voice_ticket: Option<crate::voice_conversation::VoiceTicket>,
     ) -> Self {
         if let Some(ticket) = voice_ticket {
@@ -698,7 +724,13 @@ impl SpeechPipeline {
             }
         } else {
             Delivery::Remote {
-                tx: spawn_remote_synthesis(app.clone(), settings.clone(), epoch, voice_ticket),
+                tx: spawn_remote_synthesis(
+                    app.clone(),
+                    settings.clone(),
+                    epoch,
+                    cancel_epoch,
+                    voice_ticket,
+                ),
                 max_chars: crate::tts::max_chars_for(settings),
             }
         };
@@ -709,13 +741,14 @@ impl SpeechPipeline {
             .keeping_audio_tags(crate::audio_tags::active(settings)),
             delivery,
             epoch,
+            cancel_epoch,
             spoke: false,
         }
     }
 
     /// Forward newly streamed tokens, speaking any chunk they complete.
     pub fn push(&mut self, tokens: &str) {
-        if crate::tts::current_epoch() != self.epoch {
+        if crate::tts::current_epoch() != self.cancel_epoch {
             return;
         }
         for chunk in self.chunker.push(tokens) {
@@ -748,7 +781,7 @@ impl SpeechPipeline {
         }
         // A superseded reply skips its tail; the epoch check inside `deliver`
         // would drop it anyway, but this also avoids pointless sanitizing.
-        if crate::tts::current_epoch() == self.epoch {
+        if crate::tts::current_epoch() == self.cancel_epoch {
             for chunk in self.chunker.finish() {
                 self.deliver(chunk);
             }
@@ -862,6 +895,7 @@ fn spawn_remote_synthesis(
     app: tauri::AppHandle,
     settings: crate::settings::AppSettings,
     epoch: u64,
+    cancel_epoch: u64,
     voice_ticket: Option<crate::voice_conversation::VoiceTicket>,
 ) -> tokio::sync::mpsc::UnboundedSender<String> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -888,7 +922,7 @@ fn spawn_remote_synthesis(
         let mut closed = false;
 
         loop {
-            if crate::tts::current_epoch() != epoch {
+            if crate::tts::current_epoch() != cancel_epoch {
                 break;
             }
 
@@ -946,7 +980,7 @@ fn spawn_remote_synthesis(
                         stitch_ids.push(id);
                     }
                     if let Some(ticket) = voice_ticket {
-                        if crate::tts::current_epoch() != epoch
+                        if crate::tts::current_epoch() != cancel_epoch
                             || !crate::voice_conversation::is_current(&app, ticket)
                         {
                             break;
@@ -985,8 +1019,8 @@ fn spawn_remote_synthesis(
                     log::error!("Streaming TTS request failed: {}", e);
                     // Report once and stop: a configuration failure (bad key,
                     // wrong voice) would otherwise repeat for every sentence.
-                    if crate::tts::current_epoch() == epoch {
-                        crate::assistant::emit_error(&app, "tts", e);
+                    if crate::tts::current_epoch() == cancel_epoch {
+                        crate::assistant::emit_turn_error(&app, "tts", e, voice_ticket);
                     }
                     break;
                 }
@@ -994,7 +1028,6 @@ fn spawn_remote_synthesis(
                 Err(_) => break,
             }
         }
-        crate::tts::finish_speech_stream(epoch);
         if let Some(ticket) = voice_ticket {
             use tauri::Emitter;
             let _ = app.emit_to(
@@ -1002,6 +1035,10 @@ fn spawn_remote_synthesis(
                 "assistant-conversation-audio-end",
                 serde_json::json!({ "ticket": ticket, "epoch": epoch }),
             );
+        } else {
+            // Call audio goes to the webview. This worker never opened a
+            // native playback stream.
+            crate::tts::finish_speech_stream(epoch);
         }
     });
     tx

@@ -65,7 +65,7 @@ const STATUS_EVENT: &str = "claude-relay-status";
 
 `lib.rs` manages one ClaudeRelay beside VoiceConversation. Call init after core
 and panel setup. Serialize relay settings read/modify/write via the edits lock,
-using `get_settings` and `write_settings`. Release it before awaiting reconciliation.
+using `get_settings` and `write_settings` (`settings_store.json`). Release it before awaiting reconciliation.
 Under the async lifecycle lock, reread settings. Keep a healthy same-port server,
 otherwise stop and join the previous generation before starting another. Disabled
 stops both tasks, closes queues and discards held commands and transient data.

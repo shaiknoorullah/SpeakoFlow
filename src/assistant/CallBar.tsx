@@ -212,6 +212,7 @@ export function CallBar({
   // return-to-voice timer starts over.
   const [activity, setActivity] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const ime = useRef(false);
   const bar = useRef<HTMLDivElement>(null);
   // Where the bar and the orb were just before the mode changed (see
   // `MORPH_MS`). Set by `change`, consumed by the layout effect below.
@@ -241,9 +242,11 @@ export function CallBar({
           orbSize: orb.getBoundingClientRect().width,
         };
       }
+      if (!next) ime.current = false;
+      setComposing(next && draft.trim().length > 0);
       onTypingChange(next);
     },
-    [onTypingChange],
+    [draft, onTypingChange, setComposing],
   );
 
   useLayoutEffect(() => {
@@ -306,10 +309,10 @@ export function CallBar({
 
   // Keyboard clatter reaches the microphone as speech. While a message is being
   // written, it is the user's turn already — see `setComposing`.
-  useEffect(() => {
-    setComposing(typing && draft.trim().length > 0);
+  useLayoutEffect(() => {
+    setComposing(typing && (ime.current || draft.trim().length > 0));
   }, [typing, draft, setComposing]);
-  useEffect(() => () => setComposing(false), [setComposing]);
+  useLayoutEffect(() => () => setComposing(false), [setComposing]);
 
   // Back to voice after a while. Every keystroke restarts the clock.
   useEffect(() => {
@@ -334,6 +337,7 @@ export function CallBar({
     setDraft("");
     setJustSent(true);
     void voice.sendText(text);
+    setComposing(false);
     input.current?.focus();
   };
 
@@ -361,8 +365,18 @@ export function CallBar({
             placeholder={t("assistant.conversation.placeholder", { name })}
             aria-label={t("assistant.conversation.type")}
             onChange={(event) => {
-              setDraft(event.target.value);
+              const text = event.target.value;
+              setComposing(ime.current || text.trim().length > 0);
+              setDraft(text);
               setJustSent(false);
+            }}
+            onCompositionStart={() => {
+              ime.current = true;
+              setComposing(true);
+            }}
+            onCompositionEnd={(event) => {
+              ime.current = false;
+              setComposing(event.currentTarget.value.trim().length > 0);
             }}
             onFocus={() => setActivity((n) => n + 1)}
             onPointerDown={() => setActivity((n) => n + 1)}
@@ -376,8 +390,10 @@ export function CallBar({
                 // the text box away (clearing a draft first), so a stray press
                 // cannot drop the call mid-sentence.
                 event.preventDefault();
-                if (draft) setDraft("");
-                else change(false);
+                if (draft) {
+                  setDraft("");
+                  setComposing(ime.current);
+                } else change(false);
               }
             }}
           />

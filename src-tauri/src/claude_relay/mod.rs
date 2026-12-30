@@ -1,15 +1,16 @@
 //! Opt-in Claude Code bridge. Protocol adapted from softcery/claude-code-voice-relay (MIT).
-// The parallel ports will consume the private interfaces below.
-#![allow(dead_code)]
 
 pub mod news;
 pub mod server;
+// Some registry operations are used only by the protocol and queue tests.
+#[allow(dead_code)]
 pub mod sessions;
 pub mod tools;
 
 use crate::settings::{get_settings, write_settings, AppSettings};
 use serde::Serialize;
 use specta::Type;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -68,6 +69,28 @@ impl RelayData {
         self.state == ClaudeRelayState::Listening
     }
 
+    /// Record even a disabled call, so links made after enabling request history.
+    pub(crate) fn attach_call(&mut self, session: u32) {
+        self.news.on_call_started(session);
+        if self.listening() {
+            self.request_history();
+        }
+    }
+
+    fn request_history(&mut self) {
+        let mut names = Vec::new();
+        for session in self.sessions.all() {
+            session.want_history();
+            names.push(session.name.clone());
+        }
+        self.news.note(news::ContextNote::Linked { names });
+    }
+
+    fn stop_news(&mut self) {
+        self.state = ClaudeRelayState::Off;
+        self.news.stop_listener();
+    }
+
     pub fn status(&self) -> ClaudeRelayStatus {
         ClaudeRelayStatus {
             state: self.state,
@@ -91,6 +114,7 @@ impl RelayData {
 pub struct ClaudeRelay {
     pub shared: Shared,
     edits: Mutex<()>,
+    exiting: AtomicBool,
     lifecycle: tokio::sync::Mutex<Option<server::ServerHandle>>,
 }
 
@@ -99,6 +123,7 @@ impl ClaudeRelay {
         Self {
             shared: Arc::new(Mutex::new(RelayData::new(port))),
             edits: Mutex::new(()),
+            exiting: AtomicBool::new(false),
             lifecycle: tokio::sync::Mutex::new(None),
         }
     }
@@ -144,7 +169,13 @@ pub fn init(app: &AppHandle) {
 /// Release this process's listener without changing the saved preference.
 pub async fn shutdown(app: &AppHandle) {
     if let Some(relay) = app.try_state::<ClaudeRelay>() {
+        relay.exiting.store(true, Ordering::SeqCst);
         let mut server = relay.lifecycle.lock().await;
+        relay
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop_news();
         if let Some(handle) = server.take() {
             handle.stop().await;
         }
@@ -152,10 +183,12 @@ pub async fn shutdown(app: &AppHandle) {
 }
 
 /// Serialize reconciliation and read the latest settings after taking the lock.
-/// The server skeleton fails closed, so no listener or prune task is started.
 pub async fn apply_settings(app: &AppHandle) {
     let relay = app.state::<ClaudeRelay>();
     let mut server = relay.lifecycle.lock().await;
+    if relay.exiting.load(Ordering::SeqCst) {
+        return;
+    }
     let settings = get_settings(app);
     let port = settings.claude_relay_port;
     {
@@ -163,13 +196,29 @@ pub async fn apply_settings(app: &AppHandle) {
         data.progress_seconds = settings.claude_relay_progress_seconds.clamp(10, 300);
     }
     if let Some(handle) = server.as_ref() {
-        if settings.claude_relay_enabled && handle.port() == port {
+        if settings.claude_relay_enabled && handle.port() == port && !handle.stopping() {
             emit_status(app);
             return;
         }
     }
+    // Close the claim gate before waiting for in-flight HTTP handlers.
+    relay
+        .shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .stop_news();
     if let Some(handle) = server.take() {
         handle.stop().await;
+        // An HTTP handler already past its shutdown check may have accepted
+        // a notice while the old listener drained.
+        relay
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .stop_news();
+    }
+    if relay.exiting.load(Ordering::SeqCst) {
+        return;
     }
     let (state, detail) = if !settings.claude_relay_enabled {
         (ClaudeRelayState::Off, None)
@@ -189,6 +238,7 @@ pub async fn apply_settings(app: &AppHandle) {
         };
         match result {
             Ok(handle) => {
+                monitor_listener(app.clone(), &handle);
                 *server = Some(handle);
                 (ClaudeRelayState::Listening, None)
             }
@@ -201,8 +251,43 @@ pub async fn apply_settings(app: &AppHandle) {
         data.state = state;
         data.port = port;
         data.detail = detail;
+        if data.listening() && data.news.delivered() {
+            data.request_history();
+        } else if !data.listening() {
+            data.news.stop_listener();
+        }
     }
     emit_status(app);
+}
+
+fn monitor_listener(app: AppHandle, handle: &server::ServerHandle) {
+    let generation = handle.generation();
+    let mut stopped = handle.subscribe_to_shutdown();
+    tauri::async_runtime::spawn(async move {
+        if stopped.wait_for(|value| *value).await.is_err() {
+            return;
+        }
+        let relay = app.state::<ClaudeRelay>();
+        let mut server = relay.lifecycle.lock().await;
+        // Apply and shutdown take the old handle before signalling it.
+        if relay.exiting.load(Ordering::SeqCst)
+            || !server
+                .as_ref()
+                .is_some_and(|handle| handle.generation() == generation)
+        {
+            return;
+        }
+        if let Some(handle) = server.take() {
+            handle.stop().await;
+        }
+        {
+            let mut data = relay.shared.lock().unwrap_or_else(|e| e.into_inner());
+            data.news.stop_listener();
+            data.state = ClaudeRelayState::Error;
+            data.detail = Some("Claude Code relay listener stopped".to_owned());
+        }
+        emit_status(&app);
+    });
 }
 
 async fn update(app: AppHandle, edit: impl FnOnce(&mut AppSettings) + Send) -> Result<(), String> {
