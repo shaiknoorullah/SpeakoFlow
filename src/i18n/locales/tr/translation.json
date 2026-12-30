@@ -2591,6 +2591,17 @@
     "quick": {
       "selection": "Seçim",
       "copied": "Kopyalandı"
+    },
+    "relayConfirm": {
+      "titleSend": "Claude Code'a gönderilsin mi?",
+      "titleReplace": "Durdurulup yeni görev gönderilsin mi?",
+      "titleOpen": "Bir Claude Code oturumu açılsın mı?",
+      "why": "Bu yanıt sizin söylemediğiniz bir içerik kullandı, bu yüzden onaylamadan hiçbir şey gönderilmez.",
+      "spoken": "“yes, send it” veya “no” da diyebilirsiniz.",
+      "send": "Gönder",
+      "cancel": "İptal",
+      "calls": "Claude Code etkinliği",
+      "dismiss": "Kapat"
     }
   },
   "nav": {

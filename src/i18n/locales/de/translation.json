@@ -2591,6 +2591,17 @@
     "quick": {
       "selection": "Auswahl",
       "copied": "Kopiert"
+    },
+    "relayConfirm": {
+      "titleSend": "An Claude Code senden?",
+      "titleReplace": "Stoppen und neue Aufgabe senden?",
+      "titleOpen": "Claude-Code-Sitzung öffnen?",
+      "why": "Diese Antwort hat Inhalte verwendet, die du nicht gesagt hast. Deshalb wird erst nach deiner Bestätigung etwas gesendet.",
+      "spoken": "Du kannst auch „yes, send it“ oder „no“ sagen.",
+      "send": "Senden",
+      "cancel": "Abbrechen",
+      "calls": "Claude-Code-Aktivität",
+      "dismiss": "Schließen"
     }
   },
   "nav": {

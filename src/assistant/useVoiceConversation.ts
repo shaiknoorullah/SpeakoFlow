@@ -163,6 +163,10 @@ interface Session {
   turnDone: boolean;
   synthesisDone: boolean;
   playing: boolean;
+  /** When the app's own voice last stopped, on `performance.now()`. */
+  playbackEndedAt: number;
+  /** The utterance in progress overlapped the app's own voice. */
+  overPlayback: boolean;
   epoch: number | null;
   onset: Promise<VoiceTicket> | null;
   timeout: ReturnType<typeof setTimeout> | null;
@@ -170,6 +174,10 @@ interface Session {
 }
 
 const micLive = (s: Session) => !s.muted && !s.held;
+/** How long after playback a room can still be carrying the app's voice. */
+const PLAYBACK_TAIL_MS = 1000;
+const hearsPlayback = (s: Session) =>
+  s.playing || performance.now() - s.playbackEndedAt < PLAYBACK_TAIL_MS;
 const canHear = (s: Session) => !s.speakerOff;
 
 /** The microphone is closing, so whatever was being said is abandoned. */
@@ -390,6 +398,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
   const submit = useCallback(
     async (s: Session, audio: Float32Array) => {
       if (sessionRef.current !== s || !micLive(s)) return;
+      const overPlayback = s.overPlayback;
       s.operations++;
       s.revision++;
       if (s.timeout) clearTimeout(s.timeout);
@@ -426,6 +435,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
             headers: {
               "x-voice-session": String(ticket.session),
               "x-voice-turn": String(ticket.turn),
+              // A spoken yes over the app's own voice confirms nothing.
+              "x-voice-over-playback": overPlayback ? "1" : "0",
             },
           },
         );
@@ -543,6 +554,9 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           context,
           (playing) => {
             if (session.playing !== playing) session.revision++;
+            if (session.playing && !playing)
+              session.playbackEndedAt = performance.now();
+            if (playing) session.overPlayback = true;
             session.playing = playing;
             refreshPhase(session);
           },
@@ -561,6 +575,8 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         turnDone: true,
         synthesisDone: true,
         playing: false,
+        playbackEndedAt: -PLAYBACK_TAIL_MS,
+        overPlayback: false,
         epoch: null,
         onset: null,
         timeout: null,
@@ -784,6 +800,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
         onSpeechStart: () => {
           if (sessionRef.current !== session || !micLive(session)) return;
           session.speechStarting = true;
+          session.overPlayback = hearsPlayback(session);
           session.revision++;
           // The frame that opened the segment is the newest one heard (the
           // library reports a frame before it reports what that frame started),
@@ -806,6 +823,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
             session.discard = true;
             return;
           }
+          if (hearsPlayback(session)) session.overPlayback = true;
           if (session.playing) {
             session.pending = { frames: [] };
             return;

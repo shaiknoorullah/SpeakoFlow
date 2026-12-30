@@ -2663,6 +2663,17 @@
     "quick": {
       "selection": "التحديد",
       "copied": "تم النسخ"
+    },
+    "relayConfirm": {
+      "titleSend": "هل تريد الإرسال إلى Claude Code؟",
+      "titleReplace": "هل تريد الإيقاف وإرسال مهمة جديدة؟",
+      "titleOpen": "هل تريد فتح جلسة Claude Code؟",
+      "why": "استخدمت هذه الإجابة محتوى لم تقله، لذلك لن يُرسل شيء حتى تؤكد.",
+      "spoken": "يمكنك أيضًا قول “yes, send it” أو “no”.",
+      "send": "إرسال",
+      "cancel": "إلغاء",
+      "calls": "نشاط Claude Code",
+      "dismiss": "إغلاق"
     }
   },
   "nav": {

@@ -2609,6 +2609,17 @@
     "quick": {
       "selection": "Selección",
       "copied": "Copiado"
+    },
+    "relayConfirm": {
+      "titleSend": "¿Enviar a Claude Code?",
+      "titleReplace": "¿Detener y enviar una tarea nueva?",
+      "titleOpen": "¿Abrir una sesión de Claude Code?",
+      "why": "Esta respuesta usó contenido que no dijiste, así que no se envía nada hasta que lo confirmes.",
+      "spoken": "También puedes decir «yes, send it» o «no».",
+      "send": "Enviar",
+      "cancel": "Cancelar",
+      "calls": "Actividad de Claude Code",
+      "dismiss": "Descartar"
     }
   },
   "nav": {

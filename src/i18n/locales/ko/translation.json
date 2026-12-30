@@ -2573,6 +2573,17 @@
     "quick": {
       "selection": "선택 영역",
       "copied": "복사됨"
+    },
+    "relayConfirm": {
+      "titleSend": "Claude Code로 보낼까요?",
+      "titleReplace": "중지하고 새 작업을 보낼까요?",
+      "titleOpen": "Claude Code 세션을 열까요?",
+      "why": "이 답변은 직접 말하지 않은 내용을 사용했으므로 확인하기 전에는 아무것도 보내지 않습니다.",
+      "spoken": "“yes, send it” 또는 “no”라고 말해도 됩니다.",
+      "send": "보내기",
+      "cancel": "취소",
+      "calls": "Claude Code 활동",
+      "dismiss": "닫기"
     }
   },
   "nav": {

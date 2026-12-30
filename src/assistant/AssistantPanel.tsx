@@ -37,6 +37,7 @@ import { usePanelHitRegion, useSuppressContextMenu } from "./hitRegion";
 import { useVoiceConversation } from "./useVoiceConversation";
 import type { VoiceTicket } from "./conversationPolicy";
 import { CallSurface, MeetingStarter } from "./CallBar";
+import { RelayConfirm } from "./RelayConfirm";
 import { useCallForm } from "./useCallForm";
 import { AssistantProfilePicker } from "./AssistantProfilePicker";
 import QuickAsk from "./QuickAsk";
@@ -1516,6 +1517,7 @@ const AssistantPanel: React.FC = () => {
           voiceFault={voiceFault}
           onDismissFault={() => setError(null)}
         />
+        <RelayConfirm spoken align="bottom" />
       </div>
     );
   }
@@ -1583,6 +1585,10 @@ const AssistantPanel: React.FC = () => {
           stopDrag={stopDrag}
         />
       </div>
+      <RelayConfirm
+        spoken={false}
+        align={layout.align === "top" ? "top" : "bottom"}
+      />
     </div>
   );
 };

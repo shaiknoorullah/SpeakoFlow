@@ -2609,6 +2609,17 @@
     "quick": {
       "selection": "בחירה",
       "copied": "הועתק"
+    },
+    "relayConfirm": {
+      "titleSend": "לשלוח אל Claude Code?",
+      "titleReplace": "לעצור ולשלוח משימה חדשה?",
+      "titleOpen": "לפתוח הפעלה של Claude Code?",
+      "why": "התשובה הזו השתמשה בתוכן שלא אמרתם, ולכן דבר לא נשלח עד לאישור.",
+      "spoken": "אפשר גם לומר “yes, send it” או “no”.",
+      "send": "שליחה",
+      "cancel": "ביטול",
+      "calls": "פעילות Claude Code",
+      "dismiss": "סגירה"
     }
   },
   "nav": {

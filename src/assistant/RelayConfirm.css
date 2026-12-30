@@ -1,0 +1,106 @@
+.relay-layer {
+  position: fixed;
+  inset: 8px 8px 72px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.relay-layer[data-align="top"] {
+  inset: 8px;
+  justify-content: flex-start;
+}
+
+.relay-card {
+  box-sizing: border-box;
+  width: min(420px, 100%);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--as-hairline);
+  background: var(--as-chip-surface);
+  box-shadow: var(--as-inner);
+  backdrop-filter: blur(20px) saturate(1.4);
+  color: var(--as-ink);
+  pointer-events: auto;
+}
+
+.relay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.relay-target {
+  overflow-wrap: break-word;
+  color: var(--as-faint);
+}
+
+.relay-task {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: var(--as-body);
+}
+
+.relay-exact {
+  min-height: 3em;
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  font: inherit;
+  user-select: text;
+}
+
+.relay-calls {
+  max-height: 120px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.relay-calls li {
+  display: flex;
+  flex-direction: column;
+}
+
+.relay-note {
+  margin: 0;
+  color: var(--as-faint);
+}
+
+.relay-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.relay-button {
+  padding: 4px 14px;
+  border: 1px solid var(--as-hairline);
+  border-radius: 999px;
+  background: none;
+  color: var(--as-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.relay-button.primary {
+  border-color: var(--as-ink);
+  background: var(--as-ink);
+  color: var(--as-chip-surface);
+}
+
+.relay-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

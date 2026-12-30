@@ -2591,6 +2591,17 @@
     "quick": {
       "selection": "Markering",
       "copied": "Kopierat"
+    },
+    "relayConfirm": {
+      "titleSend": "Skicka till Claude Code?",
+      "titleReplace": "Stoppa och skicka en ny uppgift?",
+      "titleOpen": "Öppna en Claude Code-session?",
+      "why": "Det här svaret använde innehåll som du inte har sagt, så inget skickas förrän du bekräftar.",
+      "spoken": "Du kan också säga ”yes, send it” eller ”no”.",
+      "send": "Skicka",
+      "cancel": "Avbryt",
+      "calls": "Aktivitet i Claude Code",
+      "dismiss": "Stäng"
     }
   },
   "nav": {

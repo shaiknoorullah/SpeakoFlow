@@ -2627,6 +2627,17 @@
     "quick": {
       "selection": "Zaznaczenie",
       "copied": "Skopiowano"
+    },
+    "relayConfirm": {
+      "titleSend": "Wysłać do Claude Code?",
+      "titleReplace": "Zatrzymać i wysłać nowe zadanie?",
+      "titleOpen": "Otworzyć sesję Claude Code?",
+      "why": "Ta odpowiedź wykorzystała treść, której nie wypowiedziano, więc nic nie zostanie wysłane bez potwierdzenia.",
+      "spoken": "Można też powiedzieć „yes, send it” albo „no”.",
+      "send": "Wyślij",
+      "cancel": "Anuluj",
+      "calls": "Aktywność Claude Code",
+      "dismiss": "Zamknij"
     }
   },
   "nav": {

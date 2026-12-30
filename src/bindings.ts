@@ -2990,6 +2990,20 @@ async setClaudeRelayProgressSeconds(seconds: number) : Promise<Result<null, stri
 /**
  * Reserve a news turn only if the call still owns the expected turn.
  */
+async claudeRelayPendingConfirm() : Promise<ConfirmView | null> {
+    return await TAURI_INVOKE("claude_relay_pending_confirm");
+},
+async claudeRelayConfirm(id: number, task: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("claude_relay_confirm", { id, task }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async claudeRelayCancelConfirm(id: number) : Promise<void> {
+    await TAURI_INVOKE("claude_relay_cancel_confirm", { id });
+},
 async claudeRelayClaimNews(session: number, expectedTurn: number) : Promise<NewsClaim> {
     return await TAURI_INVOKE("claude_relay_claim_news", { session, expectedTurn });
 },
@@ -4915,6 +4929,11 @@ images?: string[] }
 export type ChineseScript = "auto" | "simplified" | "traditional"
 export type ClaudeRelaySession = { name: string; running: boolean; waiting: boolean }
 export type ClaudeRelayState = "Off" | "Listening" | "PortInUse" | "Error"
+export type ConfirmKind = "send" | "replace" | "open"
+/**
+ * What the panel shows. `task` is exactly the text that would be sent.
+ */
+export type ConfirmView = { id: number; kind: ConfirmKind; target: string; task: string; expires_in_ms: number }
 export type ClaudeRelayStatus = { state: ClaudeRelayState; port: number; detail: string | null; sessions: ClaudeRelaySession[] }
 export type ClipboardHandling = "dont_modify" | "copy_to_clipboard"
 /**

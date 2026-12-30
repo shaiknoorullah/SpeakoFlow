@@ -2627,6 +2627,17 @@
     "quick": {
       "selection": "Výběr",
       "copied": "Zkopírováno"
+    },
+    "relayConfirm": {
+      "titleSend": "Odeslat do Claude Code?",
+      "titleReplace": "Zastavit a odeslat nový úkol?",
+      "titleOpen": "Otevřít relaci Claude Code?",
+      "why": "Tato odpověď použila obsah, který jste neřekli, proto se nic neodešle, dokud to nepotvrdíte.",
+      "spoken": "Můžete také říct „yes, send it“ nebo „no“.",
+      "send": "Odeslat",
+      "cancel": "Zrušit",
+      "calls": "Aktivita Claude Code",
+      "dismiss": "Zavřít"
     }
   },
   "nav": {

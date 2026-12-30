@@ -2573,6 +2573,17 @@
     "quick": {
       "selection": "Vùng chọn",
       "copied": "Đã sao chép"
+    },
+    "relayConfirm": {
+      "titleSend": "Gửi tới Claude Code?",
+      "titleReplace": "Dừng và gửi tác vụ mới?",
+      "titleOpen": "Mở một phiên Claude Code?",
+      "why": "Câu trả lời này dùng nội dung bạn không nói ra, nên sẽ không gửi gì cho đến khi bạn xác nhận.",
+      "spoken": "Bạn cũng có thể nói “yes, send it” hoặc “no”.",
+      "send": "Gửi",
+      "cancel": "Hủy",
+      "calls": "Hoạt động Claude Code",
+      "dismiss": "Đóng"
     }
   },
   "nav": {

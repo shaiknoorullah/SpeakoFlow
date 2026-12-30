@@ -2591,6 +2591,17 @@
     "quick": {
       "selection": "Selection",
       "copied": "Copied"
+    },
+    "relayConfirm": {
+      "titleSend": "Send to Claude Code?",
+      "titleReplace": "Stop and send a new task?",
+      "titleOpen": "Open a Claude Code session?",
+      "why": "This answer used content you did not say, so nothing is sent until you confirm.",
+      "spoken": "You can also say “yes, send it” or “no”.",
+      "send": "Send",
+      "cancel": "Cancel",
+      "calls": "Claude Code activity",
+      "dismiss": "Dismiss"
     }
   },
   "nav": {

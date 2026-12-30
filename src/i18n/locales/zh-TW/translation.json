@@ -2573,6 +2573,17 @@
     "quick": {
       "selection": "選取內容",
       "copied": "已複製"
+    },
+    "relayConfirm": {
+      "titleSend": "傳送到 Claude Code？",
+      "titleReplace": "停止並傳送新任務？",
+      "titleOpen": "開啟一個 Claude Code 工作階段？",
+      "why": "此回答使用了並非您說出的內容，因此在您確認之前不會傳送任何內容。",
+      "spoken": "您也可以說「yes, send it」或「no」。",
+      "send": "傳送",
+      "cancel": "取消",
+      "calls": "Claude Code 活動",
+      "dismiss": "關閉"
     }
   },
   "nav": {
