@@ -77,7 +77,7 @@ describe("the shipped config", () => {
 
   test("polls this repository's latest release", () => {
     expect(conf.plugins.updater.endpoints).toEqual([
-      "https://github.com/AbhishekBarali/SpeakoFlow/releases/latest/download/latest.json",
+      "https://github.com/shaiknoorullah/SpeakoFlow/releases/latest/download/latest.json",
     ]);
   });
 });

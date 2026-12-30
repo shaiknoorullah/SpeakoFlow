@@ -31,13 +31,13 @@ use tauri_plugin_opener::OpenerExt;
 
 /// Must match `plugins.updater.endpoints[0]` in tauri.conf.json (tested).
 pub const UPDATE_MANIFEST_URL: &str =
-    "https://github.com/AbhishekBarali/SpeakoFlow/releases/latest/download/latest.json";
+    "https://github.com/shaiknoorullah/SpeakoFlow/releases/latest/download/latest.json";
 
 /// The only place a downloaded installer may come from.
 const RELEASE_DOWNLOAD_PREFIX: &str =
-    "https://github.com/AbhishekBarali/SpeakoFlow/releases/download/";
+    "https://github.com/shaiknoorullah/SpeakoFlow/releases/download/";
 
-pub const RELEASES_PAGE_URL: &str = "https://github.com/AbhishekBarali/SpeakoFlow/releases/latest";
+pub const RELEASES_PAGE_URL: &str = "https://github.com/shaiknoorullah/SpeakoFlow/releases/latest";
 
 /// Event carrying installer-download progress to the webview.
 pub const INSTALLER_PROGRESS_EVENT: &str = "update-installer-progress";
@@ -1389,7 +1389,7 @@ mod tests {
             .unwrap();
         runtime.block_on(async {
             let client = crate::managers::model::download_client().unwrap();
-            let url = "https://github.com/AbhishekBarali/SpeakoFlow/releases/download/v2.0.1/SpeakoFlow_2.0.1_x64-setup.exe";
+            let url = "https://github.com/shaiknoorullah/SpeakoFlow/releases/download/v2.0.1/SpeakoFlow_2.0.1_x64-setup.exe";
             let mib = 1024 * 1024;
             let settings: [(usize, u64); 4] = [(8, mib), (8, 5 * mib), (16, 2 * mib), (16, 3 * mib)];
             for round in 1..=2 {
