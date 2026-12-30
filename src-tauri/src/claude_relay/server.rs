@@ -1,4 +1,6 @@
 //! Loopback protocol from softcery/claude-code-voice-relay (MIT).
+// The error side of these handlers is the HTTP response itself.
+#![allow(clippy::result_large_err)]
 use super::{
     news::{ContextNote, NewsItem, NewsKind, STOPPED},
     sessions::{self, CommandQueue, Delivery},
@@ -19,6 +21,7 @@ use axum::{
 use futures_util::{stream, StreamExt};
 use serde_json::{json, Map, Value};
 use std::{
+    collections::HashMap,
     fs::{self, OpenOptions},
     io::{self, Write},
     net::Ipv4Addr,
@@ -103,6 +106,11 @@ struct ServerState {
     poll: Duration,
     shutdown: watch::Receiver<bool>,
     last_opened: Mutex<Option<Instant>>,
+    /// Sessions disconnected by another session's `/voice-relay quit`, and
+    /// whether each one's last request was a command poll. The unchanged plugin
+    /// relinks by itself right after a poll is refused; `/voice-relay` run again
+    /// links without one.
+    quit: Mutex<HashMap<String, bool>>,
 }
 
 type StateRef = Arc<ServerState>;
@@ -146,6 +154,7 @@ pub(crate) async fn start_with_poll(
         poll,
         shutdown: stopped.clone(),
         last_opened: Mutex::new(None),
+        quit: Mutex::new(HashMap::new()),
     });
     let routes = Router::new()
         .route("/claude/health", get(health))
@@ -442,6 +451,7 @@ fn clear_sessions(state: &RouterState) {
     {
         let mut data = state.shared.lock().unwrap_or_else(|e| e.into_inner());
         let removed = data.sessions.clear();
+        data.confirm.clear();
         if !refresh_linked(&mut data, &removed) {
             note_linked(&mut data);
         }
@@ -467,6 +477,18 @@ async fn link(State(state): State<StateRef>, request: Request) -> Result<Json<Va
             .await
             .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "could not resolve cwd"))?
     };
+    {
+        let mut quit = state.quit.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(polled) = quit.get_mut(&id) {
+            if std::mem::take(polled) {
+                return Err(error(
+                    StatusCode::CONFLICT,
+                    "voice link quit: run /voice-relay to link again",
+                ));
+            }
+            quit.remove(&id);
+        }
+    }
     let (name, new) = {
         let mut data = state
             .router
@@ -493,6 +515,11 @@ async fn link(State(state): State<StateRef>, request: Request) -> Result<Json<Va
 
 async fn unlink(State(state): State<StateRef>, request: Request) -> Result<StatusCode, Response> {
     let id = session_id(request.headers())?;
+    state
+        .quit
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
     let queue = state
         .router
         .shared
@@ -531,6 +558,12 @@ async fn next_command(
     State(state): State<StateRef>,
     request: Request,
 ) -> Result<Response, Response> {
+    if let Ok(id) = session_id(request.headers()) {
+        let mut quit = state.quit.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(polled) = quit.get_mut(&id) {
+            *polled = true;
+        }
+    }
     let (id, queue) = linked(&state, request.headers())?;
     read_body(request.into_body()).await?;
     let delivery = queue.next(state.poll).await;
@@ -719,7 +752,25 @@ async fn desktop_quit(
     State(state): State<StateRef>,
     request: Request,
 ) -> Result<StatusCode, Response> {
+    // The session that asked has turned its own link off already.
+    let asking = session_id(request.headers()).ok();
     read_body(request.into_body()).await?;
+    {
+        let data = state
+            .router
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut quit = state.quit.lock().unwrap_or_else(|e| e.into_inner());
+        for session in data.sessions.all() {
+            if Some(&session.id) != asking.as_ref() {
+                quit.insert(session.id.clone(), true);
+            }
+        }
+        if let Some(asking) = &asking {
+            quit.remove(asking);
+        }
+    }
     clear_sessions(&state.router);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1125,6 +1176,7 @@ mod tests {
             poll: SHORT,
             shutdown: watch::channel(false).1,
             last_opened: Mutex::new(None),
+            quit: Mutex::default(),
         });
         state
             .router
@@ -1421,5 +1473,36 @@ mod tests {
         assert_eq!(latest["voice"], true);
         assert_eq!(latest["sessions"], json!([]));
         relay.handle.stop().await;
+    }
+
+    #[tokio::test]
+    async fn quit_holds_for_the_other_sessions_until_their_operator_links_again() {
+        let relay = Fixture::start(SHORT).await;
+        relay.link("asking", "one").await;
+        relay.link("other", "two").await;
+        let quit = relay
+            .claude(Method::POST, "/desktop/quit", "asking")
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(quit.status(), 204);
+        let poll = || relay.claude(Method::GET, "/claude/next", "other").send();
+        let link = || {
+            relay
+                .claude(Method::POST, "/claude/link", "other")
+                .json(&json!({"name": "two"}))
+                .send()
+        };
+        // The plugin's own loop: a refused poll, then a relink, over and over.
+        for _ in 0..3 {
+            assert_eq!(poll().await.unwrap().status(), 409);
+            assert_eq!(link().await.unwrap().status(), 409);
+        }
+        // /voice-relay links without a poll before it.
+        assert_eq!(link().await.unwrap().status(), 200);
+        assert_eq!(poll().await.unwrap().status(), 204);
+        // The session that asked was never held.
+        relay.link("asking", "one").await;
     }
 }
