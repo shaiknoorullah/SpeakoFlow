@@ -32,7 +32,9 @@ started that also read other text. Those are tracked per turn.
 
 **Taint.** A turn starts clean and can only become tainted (`trust::TurnTrust`).
 It is tainted by selected text, attached images or files, meeting text, a
-server-side web search, any relayed Claude Code note or answer added to the
+server-side web search (OpenRouter's setting, or a provider or model that
+searches by itself, judged by name in `trust::searches_server_side`), a memory
+block in the prompt, any relayed Claude Code note or answer added to the
 question, a rolling summary that is not clean, and any history message sent
 with the request that is not recorded as clean, carries an image, or contains a
 selection or screenshot marker. Between tool rounds, `before_round` looks at
@@ -55,8 +57,8 @@ confirmation.
 `then` and `open_claude_session` with `task` queue nothing. They store the exact
 text and target as a pending confirmation and return "needs confirmation". A
 stop without `then` and an open without a task run at once. Bidirectional and
-tag characters are removed from the stored text, so the card reads as what is
-sent. The text reaches the plugin as
+tag and control characters are removed from the stored text and runs of blank
+lines are collapsed, so the card reads as what is sent. The text reaches the plugin as
 `The operator says, through the voice link: ` followed by the text encoded as a
 JSON string.
 
@@ -73,14 +75,18 @@ transcript, never by the model: the whole utterance must be `yes`,
 `yes send it`, `send it`, `yes confirm` or `confirm`, or for Cancel `no`,
 `cancel`, `no cancel`, `dont send it` or `do not send it`. The utterance must
 belong to a later turn of the call that made the proposal and must not overlap
-the app's own voice or the second after it, which the webview reports in
+the app's own voice or the second after it. Any other turn that runs first, a
+typed message or a news narration included, leaves only the buttons, and so does
+a task over 300 characters or 6 lines. The overlap is what which the webview reports in
 `x-voice-over-playback`. A missing header counts as overlapping. The model has
 no tool or argument that confirms anything.
 
 **Showing it.** `claude-relay-confirm` carries the card (kind, target, exact
 task, time left) or null. `assistant-relay-calls` lists the whole task and the
 session of every relay call in a round, whether it ran or waits. Send is
-disabled for a moment after the card changes.
+disabled for a moment after the card changes, and until a task taller than the
+card has been scrolled to its end. The card says when an open would continue the
+folder's last conversation.
 
 ## Managed state and wire types
 
