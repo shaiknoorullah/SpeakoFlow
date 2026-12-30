@@ -521,13 +521,13 @@ fn parse_confidence(s: &str) -> MemoryConfidence {
 
 /// Build the transcript (user + assistant text) fed to the distiller, most
 /// recent last, capped to `MAX_TRANSCRIPT_CHARS`.
-fn build_transcript(messages: &[ChatMessage]) -> String {
+fn build_transcript(messages: &[ChatMessage], relay_on: bool) -> String {
     let mut lines: Vec<String> = Vec::new();
     // Nothing is learned from text the relay marked as not the user's.
     use crate::llm_client::Provenance::{ClaudeNews, Untrusted};
     for m in messages
         .iter()
-        .filter(|m| !matches!(m.provenance, Some(ClaudeNews | Untrusted)))
+        .filter(|m| !(relay_on && matches!(m.provenance, Some(ClaudeNews | Untrusted))))
     {
         let role = match m.role.as_str() {
             "user" => "User",
@@ -634,12 +634,13 @@ pub async fn distill(
     model: &str,
     existing: UserMemory,
     messages: &[ChatMessage],
+    relay_on: bool,
 ) -> Result<UserMemory, String> {
     if user_turn_count(messages) < MIN_USER_TURNS_TO_DISTILL {
         return Err("conversation too short to distill".to_string());
     }
 
-    let transcript = build_transcript(messages);
+    let transcript = build_transcript(messages, relay_on);
     if transcript.trim().is_empty() {
         return Err("empty transcript".to_string());
     }
@@ -773,7 +774,16 @@ pub async fn distill_and_store(app: tauri::AppHandle, messages: Vec<ChatMessage>
     }
 
     let base = settings.assistant_memory.clone();
-    let produced = match distill(&provider, api_key, &model, base.clone(), &messages).await {
+    let produced = match distill(
+        &provider,
+        api_key,
+        &model,
+        base.clone(),
+        &messages,
+        settings.claude_relay_enabled,
+    )
+    .await
+    {
         Ok(produced) => produced,
         Err(e) => {
             debug!("Memory: distillation skipped ({e})");

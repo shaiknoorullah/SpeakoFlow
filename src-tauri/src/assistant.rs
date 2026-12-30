@@ -5568,11 +5568,12 @@ pub async fn regenerate_last(app: AppHandle) {
         let conversation = app.state::<AssistantConversation>();
         let mut history = conversation.messages.lock().unwrap();
         if matches!(history.last(), Some(m) if m.role == "assistant") {
-            if !history
-                .iter()
-                .rev()
-                .nth(1)
-                .is_some_and(|m| m.role == "user")
+            if get_settings(&app).claude_relay_enabled
+                && !history
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_some_and(|m| m.role == "user")
             {
                 drop(history);
                 emit_state(&app, "idle");

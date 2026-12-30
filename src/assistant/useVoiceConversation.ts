@@ -1146,7 +1146,9 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           "assistant-conversation-audio",
           ({ payload }) => {
             const s = current(payload.ticket);
-            if (!s || (s.epoch !== null && s.epoch !== payload.epoch)) return;
+            if (!s) return;
+            const relay = callbacksRef.current.relayEnabled;
+            if (relay && s.epoch !== null && s.epoch !== payload.epoch) return;
             s.epoch = payload.epoch;
             s.synthesisDone = false;
             s.audio.begin(payload.epoch);
@@ -1162,8 +1164,14 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
                 // ConversationAudio already isolates the failure so later chunks
                 // still play; tearing the call down over it lost the session.
                 const session = current(payload.ticket);
-                if (session?.epoch === payload.epoch)
-                  setError({ code: "playback", detail: String(cause) });
+                if (!session) return;
+                const failure = {
+                  code: "playback" as const,
+                  detail: String(cause),
+                };
+                if (!callbacksRef.current.relayEnabled)
+                  recover(failure, session);
+                else if (session.epoch === payload.epoch) setError(failure);
               })
               .finally(() => {
                 s.decoding--;
@@ -1201,9 +1209,16 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
               .beginLocal(payload.epoch)
               .catch((cause) => {
                 const session = current(payload.ticket);
-                if (session?.epoch === payload.epoch) {
+                if (!session) return;
+                const failure = {
+                  code: "playback" as const,
+                  detail: String(cause),
+                };
+                if (!callbacksRef.current.relayEnabled)
+                  recover(failure, session);
+                else if (session.epoch === payload.epoch) {
                   session.synthesisDone = true;
-                  setError({ code: "playback", detail: String(cause) });
+                  setError(failure);
                   refreshPhase(session);
                 }
               });
@@ -1253,15 +1268,16 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
           ({ payload }) => {
             const s = sessionRef.current;
             if (!s?.id) return;
-            if (payload.ticket && !sameVoiceTicket(s.ticket, payload.ticket))
+            const relay = callbacksRef.current.relayEnabled;
+            if (
+              relay &&
+              payload.ticket &&
+              !sameVoiceTicket(s.ticket, payload.ticket)
+            )
               return;
             // The command response and the audio end event each own one gate.
             // A provider warning or TTS failure can arrive before either.
-            if (
-              payload.ticket ||
-              callbacksRef.current.relayEnabled ||
-              (s.turnDone && s.synthesisDone)
-            ) {
+            if (relay || (s.turnDone && s.synthesisDone)) {
               setError({ code: "turn", detail: payload.detail });
               return;
             }
@@ -1446,6 +1462,7 @@ export function useVoiceConversation(callbacks: VoiceCallbacks) {
     discussMeeting,
     setComposing,
     isCurrentTurn,
+    relayEnabled: callbacks.relayEnabled ?? false,
     browserSink,
   };
 }

@@ -371,6 +371,7 @@ export function CallBar({
               setJustSent(false);
             }}
             onCompositionStart={() => {
+              if (!voice.relayEnabled) return;
               ime.current = true;
               setComposing(true);
             }}

@@ -479,6 +479,9 @@ pub(crate) fn with_current_ticket<R>(
 
 /// Pagehide IPC can be lost on reload. Only end the call observed at unload.
 pub(crate) fn end_panel_session(app: &AppHandle) {
+    if !crate::settings::get_settings(app).claude_relay_enabled {
+        return;
+    }
     let Some(voice) = app.try_state::<VoiceConversation>() else {
         return;
     };

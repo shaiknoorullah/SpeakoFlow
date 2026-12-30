@@ -811,13 +811,11 @@ const AssistantPanel: React.FC = () => {
           "assistant-error",
           (e) => {
             const { ticket, code } = e.payload;
-            if (ticket && !voiceRef.current.isCurrentTurn(ticket)) return;
+            const relay = relayEnabledRef.current;
+            if (relay && ticket && !voiceRef.current.isCurrentTurn(ticket))
+              return;
             setError({ code: e.payload.code, detail: e.payload.detail });
-            if (
-              ticket
-                ? code !== "tts"
-                : !(voiceRef.current.open && relayEnabledRef.current)
-            )
+            if (!relay || (ticket ? code !== "tts" : !voiceRef.current.open))
               resetStream();
           },
         ),
