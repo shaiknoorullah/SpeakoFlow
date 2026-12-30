@@ -23,7 +23,22 @@ Turn on the SpeakoFlow Claude Code card before running `/voice-relay`. The plugi
 
 During an assistant conversation, you can ask SpeakoFlow to send a task to a linked session, stop or redirect its running task, or open a session. Name the project when more than one session is linked. Claude Code's progress and answers can be spoken in the conversation.
 
-Commits, pushes, and deletes are read back and confirmed before they are sent. Claude Code permission prompts still need your approval at the screen.
+Claude Code permission prompts still need your approval at the screen. The assistant is also told to read commits, pushes and deletes back to you before it sends them.
+
+## Confirming a task
+
+A task you just said goes straight to the session. When the assistant's answer used something you did not say, nothing is sent until you confirm it. That covers web results, what is on your screen, files and images, meeting text, selected text, and anything Claude Code itself said earlier in the conversation. A conversation fetches the recent history of each linked session when it starts, so in a conversation with a linked session expect to confirm most tasks.
+
+A card shows the exact task and where it goes, with **Send** and **Cancel**. In a conversation you can also answer after the assistant stops speaking:
+
+- To send, say "yes", "yes send it", "send it", "yes confirm" or "confirm".
+- To cancel, say "no", "cancel", "no cancel", "don't send it" or "do not send it".
+
+The whole answer must be one of these phrases, in English. A yes spoken while the assistant is talking is ignored.
+
+Only one task waits at a time, and a newer one replaces it. It expires after two minutes, and is dropped if you end the conversation, close the panel or the session links again. Stopping a task without giving a new one never needs confirmation.
+
+Running `/voice-relay quit` disconnects every linked session. Run `/voice-relay` in a session to link it again.
 
 ## Settings
 

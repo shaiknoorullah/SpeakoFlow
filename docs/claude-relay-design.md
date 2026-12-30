@@ -5,28 +5,82 @@ The reference is softcery/claude-code-voice-relay (MIT), especially
 `hooks/register.ts` and `tests/test_bridge.py`. The existing plugin is the client.
 SpeakoFlow owns the server for as long as the setting is enabled.
 
-**Foundation boundary.** Settings, validation, IPC, status and startup wiring are present.
-The server returns an explicit unavailable error before any file or socket access.
-An enabled skeleton reports `Error`. Tools cannot act, the queue cannot deliver work,
-claim returns `Empty` and run returns `Ok(())`. The rest of this document specifies
-the implementation for the following jobs. Line references are to SpeakoFlow
-`0d8c8cb` before those edits. All Rust paths below are relative to `src-tauri/src/`
-unless qualified.
+This describes the relay as built. All Rust paths below are relative to
+`src-tauri/src/` unless qualified. Line numbers in the news sections refer to
+SpeakoFlow `0d8c8cb`, the upstream code the relay was added to.
 
-## Ownership after the foundation
+| Code | Holds |
+| --- | --- |
+| `claude_relay/mod.rs` | Managed state, settings commands, the confirmation commands, events, lifecycle |
+| `claude_relay/server.rs` | The loopback HTTP server the plugin talks to |
+| `claude_relay/sessions.rs` | Linked sessions, their command queues, held launch tasks |
+| `claude_relay/tools.rs` | The three tools, the confirmation gate, `terminal.rs` launching |
+| `claude_relay/trust.rs` | What a turn has read that the user did not say |
+| `claude_relay/confirm.rs` | The one pending confirmation and the spoken answers |
+| `claude_relay/news.rs` | Claude Code news, context and narration claims |
+| `assistant.rs`, `voice_conversation.rs` | Turn origins, taint tracking, spoken yes |
+| `src/assistant/RelayConfirm.tsx` | The confirmation card and the list of calls |
 
-| Job | Sole write set | Boundary used by other jobs |
-| --- | --- | --- |
-| sessions | `claude_relay/sessions.rs`, including registry and cancellation tests | Server and tools use the registry API and queue leases below. |
-| server | `claude_relay/server.rs`, `claude_relay/mod.rs`, server tests in those files | Own the Tauri host adapter, lifecycle, setters, pruner and HTTP-to-session/news transitions. Call `Host::status_changed` after mutations. |
-| tools | `claude_relay/tools.rs` and its tests | Supply schemas, rules, origin and execution. Call `claude_relay::emit_status(app)` after flag changes. News owns both assistant insertion sites. |
-| news | `claude_relay/news.rs`, `voice_conversation.rs`, `assistant.rs`, `lib.rs` and backend tests in those files | Own claim/run, voice lifecycle, origin, tool exposure and dispatch. Reuse `speech_stream.rs` unchanged. Keep the existing IPC signatures. |
-| ui | `src/assistant/{CallBar.tsx,useVoiceConversation.ts,AssistantPanel.tsx}`, `src/components/settings/assistant/{AssistantSettings.tsx,ClaudeRelaySettings.tsx}`, `src/i18n/locales/en/translation.json`, related frontend helpers and tests | Pull from the call hook, listen to status, edit through setters. Translate with i18next and rely on existing fallback for missing keys. |
+No telemetry. With `claude_relay_enabled` false there is no listener, polling,
+terminal, added tool or prompt change, no provenance is recorded and the model
+request is the upstream one.
 
-The reviewer owns Cargo.lock and final integration, including adding the Softcery
-MIT notice to the repository's third-party notices. Keep the attribution comments.
-No other job regenerates bindings or edits settings.rs, Cargo.toml or this specification.
-No telemetry. Disabled means no listener, polling, terminal, added tools or prompt changes.
+## Confirmation before work reaches Claude Code
+
+`TurnOrigin` stops turns that news started. It does not cover a turn the user
+started that also read other text. Those are tracked per turn.
+
+**Taint.** A turn starts clean and can only become tainted (`trust::TurnTrust`).
+It is tainted by selected text, attached images or files, meeting text, a
+server-side web search, any relayed Claude Code note or answer added to the
+question, a rolling summary that is not clean, and any history message sent
+with the request that is not recorded as clean, carries an image, or contains a
+selection or screenshot marker. Between tool rounds, `before_round` looks at
+every tool name of the round before any of them runs, so a search and a send
+written in the same round hold the send. Every tool other than the clock,
+setting a reminder and the relay tools taints.
+
+**Provenance.** While the relay is on, `ChatMessage.provenance` records `clean`,
+`untrusted` or `claude_news` on each stored message and on the rolling summary.
+A message with no record, such as one saved earlier, counts as untrusted, and
+old conversations load unchanged. Spoken news is framed as data in every later
+request, wherever it sits, including summaries and the input to a summary.
+Memory distillation skips messages recorded as untrusted or news.
+
+Claude Code answers are themselves untrusted, and a call requests each linked
+session's history when it starts, so sends in such a call usually need
+confirmation.
+
+**The gate.** In a tainted turn `send_to_claude_code`, `stop_claude_code` with
+`then` and `open_claude_session` with `task` queue nothing. They store the exact
+text and target as a pending confirmation and return "needs confirmation". A
+stop without `then` and an open without a task run at once. Bidirectional and
+tag characters are removed from the stored text, so the card reads as what is
+sent. The text reaches the plugin as
+`The operator says, through the voice link: ` followed by the text encoded as a
+JSON string.
+
+**Confirming.** At most one proposal waits (`confirm::Confirmations`). A new one
+replaces it, and it expires after 120 seconds. It is dropped when the
+conversation is replaced or cleared, the panel is hidden, the call ends, the
+listener stops or the links are cleared. `claude_relay_confirm(id, task)` checks
+the id and the exact text, then that the target is still the same link (a relink
+gets a new queue) or, for an open, that the registry was not cleared and the
+folder still resolves to itself. It queues the stored text under the same lock.
+
+In a call, a spoken answer also works. It is matched in code on the user's own
+transcript, never by the model: the whole utterance must be `yes`,
+`yes send it`, `send it`, `yes confirm` or `confirm`, or for Cancel `no`,
+`cancel`, `no cancel`, `dont send it` or `do not send it`. The utterance must
+belong to a later turn of the call that made the proposal and must not overlap
+the app's own voice or the second after it, which the webview reports in
+`x-voice-over-playback`. A missing header counts as overlapping. The model has
+no tool or argument that confirms anything.
+
+**Showing it.** `claude-relay-confirm` carries the card (kind, target, exact
+task, time left) or null. `assistant-relay-calls` lists the whole task and the
+session of every relay call in a round, whether it ran or waits. Send is
+disabled for a moment after the card changes.
 
 ## Managed state and wire types
 
@@ -46,7 +100,8 @@ struct ClaudeRelayStatus {
 }
 type Shared = Arc<Mutex<RelayData>>;
 struct RelayData {
-    sessions: sessions::Sessions, news: news::News, progress_seconds: u32,
+    sessions: sessions::Sessions, news: news::News,
+    confirm: confirm::Confirmations, progress_seconds: u32,
     /* private status fields */
 }
 impl RelayData {
@@ -61,6 +116,7 @@ async fn shutdown(app: &AppHandle)
 async fn apply_settings(app: &AppHandle)
 fn emit_status(app: &AppHandle)
 const STATUS_EVENT: &str = "claude-relay-status";
+const CONFIRM_EVENT: &str = "claude-relay-confirm";
 ```
 
 `lib.rs` manages one ClaudeRelay beside VoiceConversation. Call init after core
@@ -95,6 +151,9 @@ async fn set_claude_relay_port(app: AppHandle, port: u16) -> Result<(), String>
 async fn set_claude_relay_projects_dir(app: AppHandle, projects_dir: Option<String>) -> Result<(), String>
 async fn set_claude_relay_terminal(app: AppHandle, terminal: Option<String>) -> Result<(), String>
 async fn set_claude_relay_progress_seconds(app: AppHandle, seconds: u32) -> Result<(), String>
+fn claude_relay_pending_confirm(app: AppHandle) -> Option<ConfirmView>
+async fn claude_relay_confirm(app: AppHandle, id: u32, task: String) -> Result<(), String>
+fn claude_relay_cancel_confirm(app: AppHandle, id: u32)
 
 // news.rs
 #[serde(tag = "kind")]
@@ -153,7 +212,10 @@ impl Sessions { // Default
     fn get_mut(&mut self, id: &str) -> Option<&mut Session>
     fn link(&mut self, id: &str, name: &str, cwd: &str) -> (&mut Session, bool)
     fn unlink(&mut self, id: &str) -> bool
-    fn hold(&mut self, folder: &Path, task: String)
+    fn hold_for_launch(&mut self, folder: &Path, text: String) -> Arc<()>
+    fn finish_launch(&mut self, folder: &Path, ticket: &Arc<()>, success: bool) -> bool
+    fn generation(&self) -> u64
+    fn clear(&mut self) -> Vec<String>
     fn release(&mut self, id: &str)
     fn prune(&mut self) -> Vec<String>
     fn all(&self) -> Vec<&Session>
@@ -274,7 +336,7 @@ uses 409. The shared errors above apply to each indicated route.
 | POST /claude/answer | `{"answer":s}` | Accepted. Clear waiting and stale progress. Apply stop handling below. |
 | GET /desktop/state | none | 200 `{"voice":true,"muted":false,"sessions":[{"name":"shop","running":true,"waiting":false}],"problems":0,"config":""}`. Voice is call liveness, sessions match status. |
 | POST /desktop/open | `{"page":"client"}` or `{"page":"settings"}` | 204. Other strings give 400 `{"detail":"page: expected client or settings"}`. |
-| POST /desktop/quit | ignored | 204. Unlink all, wake polls, clear held tasks, publish empty list. Leave the app and call running. |
+| POST /desktop/quit | ignored | 204. Unlink all, wake polls, clear held tasks and any confirmation, publish empty list. Leave the app and call running. |
 
 Capture `stopped = stopping && answer == STOPPED` and the old restarting flag.
 Clear both flags and set running to `stopped && restarting`. Suppress only that
@@ -288,9 +350,11 @@ Suppress repeated opens only when the session header is present and a client
 open was issued less than `REOPEN` (60 s) ago. Atomically update the monotonic
 timestamp on actual opens, including manual ones. Settings calls
 `crate::show_main_window`. The app replaces the Python browser, idle shutdown
-and tray. No desktop mute route is required. Quit removes current links.
-Other active plugin instances can automatically relink on 409
-(`hooks/register.ts`, poll). Disabling the listener prevents that.
+and tray. No desktop mute route is required. Quit removes current links, and it
+holds: the plugins of the other sessions relink on their own after a refused
+poll, so a link from such a session that directly follows its poll is refused
+with 409. A link with no poll before it, which is what `/voice-relay` sends, is
+accepted. The session that asked is never held, and a new server forgets.
 
 ## Tools and terminal
 
@@ -304,7 +368,8 @@ fn is_relay_tool(name: &str) -> bool
 fn tool_definitions() -> Vec<Value>
 fn prompt_section() -> &'static str
 fn quote(text: &str) -> String
-async fn execute(app: &AppHandle, origin: TurnOrigin, name: &str, arguments: &str) -> String
+async fn execute(app: &AppHandle, origin: TurnOrigin, tainted: bool, name: &str, arguments: &str) -> String
+fn describe(shared: &Shared, name: &str, arguments: &str) -> RelayCall
 fn choose(name: &str, roots: &[PathBuf]) -> Result<PathBuf, String>
 fn trusted(folder: &Path) -> bool
 fn open_claude(folder: &Path, resume: bool, terminal: Option<&str>) -> Result<(), String>
@@ -315,7 +380,8 @@ again at dispatch, even for unsolicited tool calls. Parse the JSON string
 strictly enough to reject wrong types and absent required fields. Read back
 commits, pushes, deletes and changes outside the repository word for word
 and wait for confirmation before sending, including tasks in stop/open.
-This is a prompt rule. Never present a relay message as confirmation.
+That read-back is a prompt rule. The check that holds in code is the
+confirmation gate above. Never present a relay message as confirmation.
 
 | Function | Parameters | Result |
 | --- | --- | --- |
@@ -324,7 +390,8 @@ This is a prompt rule. Never present a relay message as confirmation.
 | `open_claude_session` | required string folder, optional string task, optional boolean resume | Choose folder, launch, hold nonblank task for the new link. Return `opened a new terminal with {what} in {folder}. It links in a few seconds as {folder}.` |
 
 Every TASK including then and held work uses exactly
-`The operator says, through the voice link: "{text}"`. Preserve the operator's
+`The operator says, through the voice link: ` followed by the text as a JSON
+string. Preserve the operator's
 language and limits. Errors use `not sent: {reason}` or `not opened: {reason}`.
 For open, what is `Claude Code` or `Claude Code and its last conversation`.
 Append bridge.py's trust warning if needed and ` The task goes to it once it links.`
@@ -371,7 +438,8 @@ impl News { // Default
     fn delivered(&self) -> bool
     fn push(&mut self, item: NewsItem) -> bool
     fn note(&mut self, note: ContextNote) -> bool
-    fn context(&self) -> String
+    fn relayed_context(&self, question: &str) -> String
+    fn linked_labels(&self) -> Vec<String>
     fn drop_for_session(&mut self, session_id: &str)
     fn has_claim(&self) -> bool
     fn claim(&mut self, ticket: VoiceTicket, now: Instant, interval: Duration) -> bool
@@ -414,7 +482,9 @@ fn frame(text: &str) -> String
   unrelated turn. Finish the snapshot, discard obsolete lines on retry and
   speak the new answer next. Complete and requeue affect only matching ticket
   and revisions. An old completion cannot erase a newer answer.
-- `context()` returns framed notes and latest answers. `frame` JSON-quotes the
+- `relayed_context()` returns framed notes and latest answers. Linked session
+  names are not part of it; reduced to plain labels, they go in the relay tools
+  section of the system prompt. `frame` JSON-quotes the
   complete data, escaping literal angle brackets to Unicode escapes inside
   `<relay-data>…</relay-data>`. Names, history and typed text are untrusted too.
   No content can close the delimiter. Assemble fixed instructions outside.
