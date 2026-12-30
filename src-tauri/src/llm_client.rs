@@ -22,6 +22,22 @@ pub struct ChatMessage {
     /// (and text-only turns) simply have an empty list.
     #[serde(default)]
     pub images: Vec<String>,
+    /// Where the text came from. Recorded only while the Claude Code relay is
+    /// on, so it is absent everywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(skip)]
+    pub provenance: Option<Provenance>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Provenance {
+    /// The operator's own words, or a reply to a turn that read nothing else.
+    Clean,
+    /// Contains, or was written after reading, outside text.
+    Untrusted,
+    /// A spoken report of Claude Code news.
+    ClaudeNews,
 }
 
 #[derive(Debug, Serialize)]

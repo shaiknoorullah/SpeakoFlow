@@ -225,6 +225,7 @@ fn ensure_saved_session_is_available(app: &AppHandle, id: i64) -> Result<(), Str
 #[specta::specta]
 pub fn assistant_clear_conversation(app: AppHandle) -> Result<(), String> {
     crate::voice_conversation::end(&app);
+    crate::claude_relay::drop_confirmation(&app);
     let conversation = app.state::<AssistantConversation>();
     // Same guard as `reset_conversation_for_new_exchange`: a reply still
     // streaming would otherwise be pushed into the emptied list and saved as a

@@ -3137,11 +3137,13 @@ mod tests {
                 role: "user".into(),
                 content: "what is on my screen".into(),
                 images: vec!["data:image/jpeg;base64,AAAA".into()],
+                provenance: None,
             },
             ChatMessage {
                 role: "assistant".into(),
                 content: "A terminal.".into(),
                 images: Vec::new(),
+                provenance: None,
             },
         ])
         .expect("serialize messages");
@@ -3224,6 +3226,7 @@ mod tests {
                 role: role.to_string(),
                 content: content.to_string(),
                 images: vec!["data:image/jpeg;base64,cHJpY2luZw==".into()],
+                provenance: None,
             })
             .collect();
         conn.execute(
@@ -3396,6 +3399,7 @@ mod tests {
             role: role.into(),
             content: content.into(),
             images: Vec::new(),
+            provenance: None,
         }
     }
 

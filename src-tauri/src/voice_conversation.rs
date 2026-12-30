@@ -465,6 +465,18 @@ pub fn end(app: &AppHandle) {
     end_session(app, None);
 }
 
+/// Run `f` with the live call's current turn, which cannot advance meanwhile.
+pub(crate) fn with_current_ticket<R>(
+    app: &AppHandle,
+    f: impl FnOnce(Option<VoiceTicket>) -> R,
+) -> R {
+    let Some(voice) = app.try_state::<VoiceConversation>() else {
+        return f(None);
+    };
+    let session = voice.session.lock().unwrap_or_else(|e| e.into_inner());
+    f(session.ticket)
+}
+
 /// Pagehide IPC can be lost on reload. Only end the call observed at unload.
 pub(crate) fn end_panel_session(app: &AppHandle) {
     let Some(voice) = app.try_state::<VoiceConversation>() else {
@@ -853,6 +865,8 @@ pub async fn assistant_conversation_audio(
         session: header("x-voice-session")?,
         turn: header("x-voice-turn")?,
     };
+    // Unless the panel says otherwise, assume the app's own voice was audible.
+    let over_playback = header("x-voice-over-playback") != Ok(0);
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Expected PCM audio".into());
     };
@@ -905,8 +919,43 @@ pub async fn assistant_conversation_audio(
             return Err(STILL_STOPPING.into());
         }
     }
-    assistant::run_conversation_turn(app.clone(), voice.with_carried(&text), ticket).await;
+    let question = voice.with_carried(&text);
+    if question == text.trim() && answer_confirmation(&app, &text, ticket, over_playback).await? {
+        return Ok(());
+    }
+    assistant::run_conversation_turn(app.clone(), question, ticket).await;
     Ok(())
+}
+
+/// A yes or no to the confirmation card, matched here on the user's own words.
+/// Returns whether the utterance was that answer, so the model never runs on it.
+async fn answer_confirmation(
+    app: &AppHandle,
+    transcript: &str,
+    ticket: VoiceTicket,
+    over_playback: bool,
+) -> Result<bool, String> {
+    use crate::claude_relay::confirm::{spoken_answer, SpokenAnswer};
+    let Some(answer) = spoken_answer(transcript) else {
+        return Ok(false);
+    };
+    let heard = app
+        .state::<ClaudeRelay>()
+        .shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .confirm
+        .heard(ticket, over_playback, Instant::now());
+    let Some((id, task)) = heard else {
+        return Ok(false);
+    };
+    match answer {
+        SpokenAnswer::Yes => {
+            crate::claude_relay::claude_relay_confirm(app.clone(), id, task).await?
+        }
+        SpokenAnswer::No => crate::claude_relay::claude_relay_cancel_confirm(app.clone(), id),
+    }
+    Ok(true)
 }
 
 const STILL_STOPPING: &str = "The previous reply is still stopping. Please try again.";

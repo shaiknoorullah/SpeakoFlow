@@ -407,6 +407,13 @@ impl Sessions {
         }
     }
 
+    /// Whether a proposal's session is still the link it was made for.
+    pub(super) fn same_link(&self, target: &super::confirm::Target) -> bool {
+        self.get(&target.id).is_some_and(|session| {
+            session.name == target.name && Arc::ptr_eq(&session.queue, &target.queue)
+        })
+    }
+
     /// Removed ids let the caller discard associated progress and refresh status.
     pub fn prune(&mut self) -> Vec<String> {
         self.held.retain(|_, held| held.since.elapsed() < HOLD);

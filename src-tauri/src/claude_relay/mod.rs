@@ -1,20 +1,25 @@
 //! Opt-in Claude Code bridge. Protocol adapted from softcery/claude-code-voice-relay (MIT).
 
+pub mod confirm;
 pub mod news;
 pub mod server;
 // Some registry operations are used only by the protocol and queue tests.
 #[allow(dead_code)]
 pub mod sessions;
 pub mod tools;
+pub mod trust;
 
 use crate::settings::{get_settings, write_settings, AppSettings};
 use serde::Serialize;
 use specta::Type;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const STATUS_EVENT: &str = "claude-relay-status";
+/// Carries the work waiting for the operator, or `null` when none does.
+pub const CONFIRM_EVENT: &str = "claude-relay-confirm";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 pub enum ClaudeRelayState {
@@ -44,6 +49,7 @@ pub struct ClaudeRelayStatus {
 pub struct RelayData {
     pub sessions: sessions::Sessions,
     pub news: news::News,
+    pub confirm: confirm::Confirmations,
     pub progress_seconds: u32,
     state: ClaudeRelayState,
     port: u16,
@@ -57,6 +63,7 @@ impl RelayData {
         Self {
             sessions: sessions::Sessions::default(),
             news: news::News::default(),
+            confirm: confirm::Confirmations::default(),
             progress_seconds: crate::settings::default_claude_relay_progress_seconds(),
             state: ClaudeRelayState::Off,
             port,
@@ -67,6 +74,11 @@ impl RelayData {
     /// A quiet check need not clone every session or read the settings file.
     pub fn listening(&self) -> bool {
         self.state == ClaudeRelayState::Listening
+    }
+
+    /// Unit tests drive the confirmation without a listener.
+    fn listening_or_test(&self) -> bool {
+        self.listening() || cfg!(test)
     }
 
     /// Record even a disabled call, so links made after enabling request history.
@@ -89,6 +101,24 @@ impl RelayData {
     fn stop_news(&mut self) {
         self.state = ClaudeRelayState::Off;
         self.news.stop_listener();
+        self.confirm.clear();
+    }
+
+    /// The proposal to show, dropped once the link it was made for is gone.
+    pub(crate) fn confirm_view(&mut self, now: Instant) -> Option<confirm::ConfirmView> {
+        let stale = match self.confirm.current(now).map(|p| &p.action) {
+            Some(confirm::PendingAction::Send(t) | confirm::PendingAction::Replace(t)) => {
+                !self.sessions.same_link(t)
+            }
+            Some(confirm::PendingAction::Open { generation, .. }) => {
+                *generation != self.sessions.generation()
+            }
+            None => false,
+        };
+        if stale {
+            self.confirm.clear();
+        }
+        self.confirm.view(now)
     }
 
     pub fn status(&self) -> ClaudeRelayStatus {
@@ -156,6 +186,60 @@ impl server::Host for AppHost {
 /// Publish a fresh snapshot after releasing the registry lock.
 pub fn emit_status(app: &AppHandle) {
     let _ = app.emit(STATUS_EVENT, claude_relay_status(app.clone()));
+    emit_confirm(app);
+}
+
+fn emit_confirm(app: &AppHandle) {
+    let _ = app.emit(CONFIRM_EVENT, claude_relay_pending_confirm(app.clone()));
+}
+
+/// Put a proposal away when the surface or conversation it belongs to ends.
+pub(crate) fn drop_confirmation(app: &AppHandle) {
+    let Some(relay) = app.try_state::<ClaudeRelay>() else {
+        return;
+    };
+    let cleared = relay
+        .shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .confirm
+        .clear();
+    if cleared {
+        emit_confirm(app);
+    }
+}
+
+/// The work waiting for the operator's confirmation, if any.
+#[tauri::command]
+#[specta::specta]
+pub fn claude_relay_pending_confirm(app: AppHandle) -> Option<confirm::ConfirmView> {
+    let relay = app.try_state::<ClaudeRelay>()?;
+    let mut data = relay.shared.lock().unwrap_or_else(|e| e.into_inner());
+    data.confirm_view(Instant::now())
+}
+
+/// The operator's Send button: queue exactly the stored text that was shown.
+#[tauri::command]
+#[specta::specta]
+pub async fn claude_relay_confirm(app: AppHandle, id: u32, task: String) -> Result<(), String> {
+    let result = tools::confirm(&app, id, &task).await;
+    emit_status(&app);
+    result.map(|_| ())
+}
+
+/// The operator's Cancel button.
+#[tauri::command]
+#[specta::specta]
+pub fn claude_relay_cancel_confirm(app: AppHandle, id: u32) {
+    if let Some(relay) = app.try_state::<ClaudeRelay>() {
+        relay
+            .shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .confirm
+            .cancel(id);
+    }
+    emit_confirm(&app);
 }
 
 /// Start only after the voice and assistant states are managed.

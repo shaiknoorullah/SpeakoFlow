@@ -523,7 +523,12 @@ fn parse_confidence(s: &str) -> MemoryConfidence {
 /// recent last, capped to `MAX_TRANSCRIPT_CHARS`.
 fn build_transcript(messages: &[ChatMessage]) -> String {
     let mut lines: Vec<String> = Vec::new();
-    for m in messages {
+    // Nothing is learned from text the relay marked as not the user's.
+    use crate::llm_client::Provenance::{ClaudeNews, Untrusted};
+    for m in messages
+        .iter()
+        .filter(|m| !matches!(m.provenance, Some(ClaudeNews | Untrusted)))
+    {
         let role = match m.role.as_str() {
             "user" => "User",
             "assistant" => "Assistant",

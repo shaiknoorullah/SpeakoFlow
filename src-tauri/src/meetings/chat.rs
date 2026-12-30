@@ -161,6 +161,7 @@ impl MeetingChat {
                 role: role.to_string(),
                 content,
                 images: Vec::new(),
+                provenance: None,
             });
         }
     }
@@ -548,6 +549,7 @@ mod tests {
             role: role.to_string(),
             content: content.to_string(),
             images: Vec::new(),
+            provenance: None,
         }
     }
 

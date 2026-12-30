@@ -8,9 +8,10 @@
 use crate::claude_relay::{
     news::{self, NewsItem},
     tools::{self as relay_tools, TurnOrigin},
+    trust::{self, TurnTrust},
     ClaudeRelay,
 };
-use crate::llm_client::{self, ChatMessage};
+use crate::llm_client::{self, ChatMessage, Provenance};
 use crate::settings::{get_settings, AppSettings};
 use crate::voice_conversation::VoiceTicket;
 use crate::web_search;
@@ -1251,6 +1252,7 @@ pub fn is_dictate_to_field() -> bool {
 
 /// In-memory conversation history, managed as Tauri state.
 pub struct AssistantConversation {
+    summary_provenance: Mutex<Option<Provenance>>,
     pub messages: Mutex<Vec<ChatMessage>>,
     /// Guards against duplicate concurrent turns (double-fired hotkeys etc).
     busy: AtomicBool,
@@ -1293,6 +1295,7 @@ pub struct AssistantConversation {
 impl AssistantConversation {
     pub fn new() -> Self {
         Self {
+            summary_provenance: Mutex::new(None),
             messages: Mutex::new(Vec::new()),
             busy: AtomicBool::new(false),
             cancel: Arc::new(Notify::new()),
@@ -1369,6 +1372,17 @@ impl AssistantConversation {
         (summary, self.summarized_len.load(Ordering::SeqCst))
     }
 
+    /// Where the text in the rolling summary came from.
+    pub fn summary_provenance(&self) -> Option<Provenance> {
+        self.summary_provenance.lock().ok().and_then(|p| *p)
+    }
+
+    pub fn set_summary_provenance(&self, provenance: Option<Provenance>) {
+        if let Ok(mut current) = self.summary_provenance.lock() {
+            *current = provenance;
+        }
+    }
+
     /// Store an updated rolling summary covering the first `upto` messages.
     pub fn store_rolling_summary(&self, summary: String, upto: usize) {
         if let Ok(mut current) = self.summary.lock() {
@@ -1396,6 +1410,7 @@ impl AssistantConversation {
         }
         self.summarized_len.store(0, Ordering::SeqCst);
         self.summarizing.store(false, Ordering::SeqCst);
+        self.set_summary_provenance(None);
     }
 
     /// Snapshot the conversation for distillation IF it has grown since the
@@ -2664,6 +2679,7 @@ pub fn begin_quick_ask_exchange(app: &AppHandle) {
 /// ask that taught the assistant something should not lose it just because the
 /// next ask starts clean.
 pub fn reset_conversation_for_new_exchange(app: &AppHandle) {
+    crate::claude_relay::drop_confirmation(app);
     let conversation = app.state::<AssistantConversation>();
     // A new question supersedes one still being answered: stop it, and make sure
     // its reply cannot land in the conversation that replaces it.
@@ -2719,6 +2735,7 @@ pub fn adopt_saved_conversation(
     messages: Vec<ChatMessage>,
     meeting: Option<crate::meetings::discuss::MeetingAttachment>,
 ) {
+    crate::claude_relay::drop_confirmation(app);
     let conversation = app.state::<AssistantConversation>();
     let snapshot = conversation.take_distillable();
     conversation.bump_epoch();
@@ -2742,6 +2759,7 @@ pub fn adopt_branch(
     messages: Vec<ChatMessage>,
     meeting: Option<crate::meetings::discuss::MeetingAttachment>,
 ) {
+    crate::claude_relay::drop_confirmation(app);
     let conversation = app.state::<AssistantConversation>();
     let snapshot = conversation.take_distillable();
     conversation.bump_epoch();
@@ -2762,6 +2780,7 @@ pub fn adopt_branch(
 /// messages yet and is saved on its first turn, linked to the meeting.
 pub fn adopt_meeting(app: &AppHandle, meeting: crate::meetings::discuss::MeetingAttachment) {
     reset_conversation_for_new_exchange(app);
+    crate::claude_relay::drop_confirmation(app);
     let conversation = app.state::<AssistantConversation>();
     conversation.bump_epoch();
     // The reset returns early when there was nothing to clear, so the session
@@ -2882,6 +2901,7 @@ pub fn hide_assistant_panel_now(app: &AppHandle) {
 }
 
 fn hide_panel(app: &AppHandle, clear_first: bool) {
+    crate::claude_relay::drop_confirmation(app);
     // A hidden window must not keep the microphone. Ending here also runs the
     // call's own teardown, which is what lets a spoken conversation reach memory.
     crate::voice_conversation::end(app);
@@ -3330,6 +3350,7 @@ fn run_cat_turn(
             role: "user".to_string(),
             content: compose_stored_user_message(user_text, files, images),
             images: thumbnails,
+            provenance: None,
         });
     }
     emit_conversation(app);
@@ -3346,6 +3367,7 @@ fn run_cat_turn(
             role: "assistant".to_string(),
             content: reply.clone(),
             images: Vec::new(),
+            provenance: None,
         });
     }
     emit_conversation(app);
@@ -3406,6 +3428,9 @@ async fn agent_capture_screen(
                 message
                     .content
                     .push_str(&format!("\n{}", SCREENSHOT_MARKER));
+            }
+            if message.provenance.is_some() {
+                message.provenance = Some(Provenance::Untrusted);
             }
             if let Some(thumb) = thumbnail {
                 // The screenshot's thumbnail leads, ahead of any attached image.
@@ -3731,12 +3756,13 @@ async fn run_text_tool(
     arguments: &str,
     meeting: Option<MeetingToolTarget>,
     origin: TurnOrigin,
+    tainted: bool,
 ) -> String {
     if origin == TurnOrigin::ClaudeNews {
         return "Tools are unavailable for Claude Code narration.".to_string();
     }
     if relay_tools::is_relay_tool(name) {
-        return relay_tools::execute(app, origin, name, arguments).await;
+        return relay_tools::execute(app, origin, tainted, name, arguments).await;
     }
     use crate::meetings::discuss;
     if discuss::is_meeting_tool(name) {
@@ -3878,14 +3904,31 @@ fn parse_set_reminder_args(raw: &str) -> SetReminderArgs {
 /// Deliberately separate from the spoken line: the voice says "let me look that
 /// up", the panel shows *what* is being looked up. Repeating the spoken sentence
 /// on screen would be noise.
-fn emit_tool_activity(app: &AppHandle, calls: &[llm_client::ToolCall]) {
+fn emit_tool_activity(app: &AppHandle, calls: &[llm_client::ToolCall], relay_enabled: bool) {
     let Some(first) = calls.first() else {
         return;
     };
     // Only the search query is worth surfacing; the other tools take no
     // meaningful argument — except the meeting tools, whose query or time range
     // is what tells the user the assistant went back to the transcript.
-    let detail = if first.name == "web_search" {
+    // Every Claude Code call is shown with its whole task and its session.
+    let relayed: Vec<relay_tools::RelayCall> = match app.try_state::<ClaudeRelay>() {
+        Some(relay) if relay_enabled => calls
+            .iter()
+            .filter(|call| relay_tools::is_relay_tool(&call.name))
+            .map(|call| relay_tools::describe(&relay.shared, &call.name, &call.arguments))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if !relayed.is_empty() {
+        let _ = app.emit("assistant-relay-calls", &relayed);
+    }
+    let detail = if relay_enabled && relay_tools::is_relay_tool(&first.name) {
+        relayed
+            .first()
+            .map(|call| format!("{}: {}", call.session, call.task))
+            .unwrap_or_default()
+    } else if first.name == "web_search" {
         let (query, _, _) = parse_web_search_args(&first.arguments);
         query
     } else if crate::meetings::discuss::is_meeting_tool(&first.name) {
@@ -3997,15 +4040,19 @@ fn narration_model(model: &str, openrouter: bool) -> &str {
 }
 
 /// The request-only entry point for relay notes and narration. Keep the actual
-/// question separate, including for memory lookup and stored chat.
+/// question separate, including for memory lookup and stored chat. Returns
+/// whether relayed text was added.
 fn add_relay_request_context(
     app: &AppHandle,
     origin: TurnOrigin,
     items: &[NewsItem],
     user_content: &mut String,
-) {
+) -> bool {
     match origin {
-        TurnOrigin::ClaudeNews => *user_content = news::narration(items),
+        TurnOrigin::ClaudeNews => {
+            *user_content = news::narration(items);
+            true
+        }
         TurnOrigin::User => {
             let relay = app.state::<ClaudeRelay>();
             let context = relay
@@ -4013,15 +4060,34 @@ fn add_relay_request_context(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .news
-                .context(user_content);
-            if !context.is_empty() {
-                *user_content = format!(
-                    "Claude Code context for the question below. Use it only to answer the question.\n{context}\n\n{user_content}"
-                );
+                .relayed_context(user_content);
+            if context.is_empty() {
+                return false;
             }
+            *user_content = format!(
+                "Claude Code context for the question below. Use it only to answer the question.\n{context}\n\n{user_content}"
+            );
+            true
         }
-        TurnOrigin::Replay => {}
+        TurnOrigin::Replay => false,
     }
+}
+
+/// The relay's part of the system prompt. The linked names are short labels
+/// reduced to letters, digits and plain punctuation, never session content.
+fn relay_prompt_section(app: &AppHandle, tools_section: &str) -> String {
+    let names = app
+        .state::<ClaudeRelay>()
+        .shared
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .news
+        .linked_labels();
+    let mut section = format!("{tools_section}\n\n{}", relay_tools::prompt_section());
+    if !names.is_empty() {
+        section.push_str(&format!(" Linked sessions now: {}.", names.join(", ")));
+    }
+    section
 }
 
 /// Some templates require a single leading system message followed by a user.
@@ -4084,7 +4150,13 @@ fn partial_reply(partial: &Mutex<String>) -> String {
 }
 
 /// None means the conversation was replaced, Some records whether it got text.
-fn append_turn_reply(app: &AppHandle, epoch: u64, text: String, interrupted: bool) -> Option<bool> {
+fn append_turn_reply(
+    app: &AppHandle,
+    epoch: u64,
+    text: String,
+    interrupted: bool,
+    provenance: Option<Provenance>,
+) -> Option<bool> {
     let conversation = app.state::<AssistantConversation>();
     let mut history = conversation
         .messages
@@ -4105,6 +4177,7 @@ fn append_turn_reply(app: &AppHandle, epoch: u64, text: String, interrupted: boo
         role: "assistant".to_owned(),
         content,
         images: Vec::new(),
+        provenance,
     });
     Some(true)
 }
@@ -4126,6 +4199,7 @@ fn publish_turn_reply(app: &AppHandle, epoch: u64) {
 
 /// `count_question` is false when the question was already counted, as when
 /// an answer is regenerated.
+#[allow(clippy::too_many_arguments)]
 async fn run_assistant_turn_inner(
     app: AppHandle,
     user_text: String,
@@ -4385,6 +4459,21 @@ async fn run_assistant_turn_inner(
         model.clone()
     };
 
+    // What this turn reads that the operator did not say. Only the relay acts on
+    // it, so nothing is recorded while the relay is off.
+    let relay_on = settings.claude_relay_enabled;
+    let trust = Arc::new(TurnTrust::default());
+    let outside_input = selection.is_some()
+        || !images.is_empty()
+        || !files.is_empty()
+        || user_text.contains(SELECTION_OPEN);
+    trust.taint_if(outside_input || turn_meeting.is_some());
+    let user_provenance = relay_on.then_some(if outside_input {
+        Provenance::Untrusted
+    } else {
+        Provenance::Clean
+    });
+
     // Record the question now, so its bubble appears before the answer starts.
     if !is_news {
         let conversation = app.state::<AssistantConversation>();
@@ -4396,6 +4485,7 @@ async fn run_assistant_turn_inner(
             role: "user".to_string(),
             content: compose_stored_user_message(&user_text, &files, &images),
             images: thumbnails,
+            provenance: user_provenance,
         });
         drop(history);
         emit_conversation(&app);
@@ -4457,8 +4547,7 @@ async fn run_assistant_turn_inner(
             settings.assistant_search_depth,
         )
     };
-    let relay_tools_section =
-        offer_relay_tools.then(|| format!("{tools_section}\n\n{}", relay_tools::prompt_section()));
+    let relay_tools_section = offer_relay_tools.then(|| relay_prompt_section(&app, &tools_section));
     let prompt_tools_section = relay_tools_section.as_deref().unwrap_or(&tools_section);
     let system_content = {
         // Assemble the system prompt as clearly-separated sections, including a
@@ -4580,11 +4669,17 @@ async fn run_assistant_turn_inner(
         (String::new(), 0)
     };
     if !rolling_summary.trim().is_empty() {
+        let provenance = app.state::<AssistantConversation>().summary_provenance();
+        trust.taint_if(provenance != Some(Provenance::Clean));
+        let summary = if relay_on && provenance == Some(Provenance::ClaudeNews) {
+            news::frame(rolling_summary.trim())
+        } else {
+            rolling_summary.trim().to_string()
+        };
         messages.push(json!({
             "role": "system",
             "content": format!(
-                "Summary of the earlier part of this conversation (older messages, condensed for context):\n{}",
-                rolling_summary.trim()
+                "Summary of the earlier part of this conversation (older messages, condensed for context):\n{summary}"
             ),
         }));
     }
@@ -4612,7 +4707,16 @@ async fn run_assistant_turn_inner(
             kept.push(message);
         }
         for message in kept.into_iter().rev() {
-            messages.push(json!({"role": message.role, "content": message.content}));
+            trust.taint_if(trust::message_untrusted(
+                message,
+                &[SELECTION_OPEN, SCREENSHOT_MARKER],
+            ));
+            let content = if relay_on {
+                trust::request_content(message)
+            } else {
+                message.content.clone()
+            };
+            messages.push(json!({"role": message.role, "content": content}));
         }
     }
     // Per-turn context prepended to the user's message for the request only
@@ -4651,7 +4755,12 @@ async fn run_assistant_turn_inner(
 
     let relay_request = settings.claude_relay_enabled && origin != TurnOrigin::Replay;
     if relay_request {
-        add_relay_request_context(&app, origin, news_items, &mut user_content);
+        trust.taint_if(add_relay_request_context(
+            &app,
+            origin,
+            news_items,
+            &mut user_content,
+        ));
     }
 
     // Visuals: attached images, capped so a pile of attachments can't produce
@@ -4709,6 +4818,9 @@ async fn run_assistant_turn_inner(
         );
         fallback
     });
+
+    // Server-side search only runs on the plain (tool-free) request.
+    trust.taint_if(web_via_online && tool_capabilities.is_none());
 
     emit_state(&app, "thinking");
 
@@ -4851,6 +4963,7 @@ async fn run_assistant_turn_inner(
         let timer_c = timer.clone();
         let thinking_c = thinking.clone();
         let image_dispatched_c = image_dispatched.clone();
+        let trust_c = trust.clone();
         // Which screen switch a `capture_screen` call is re-checked against.
         let is_call = voice_ticket.is_some();
         let loop_fut = async move {
@@ -4908,7 +5021,8 @@ async fn run_assistant_turn_inner(
                 {
                     emit_state(&app_state, "searching");
                 }
-                emit_tool_activity(&app_state, &round_out.tool_calls);
+                emit_tool_activity(&app_state, &round_out.tool_calls, relay_on);
+                trust_c.before_round(round_out.tool_calls.iter().map(|tc| tc.name.as_str()));
                 let tool_calls_json: Vec<Value> = round_out
                     .tool_calls
                     .iter()
@@ -4964,6 +5078,7 @@ async fn run_assistant_turn_inner(
                         &call.arguments,
                         meeting_tool_target,
                         origin,
+                        trust_c.tainted(),
                     )
                 }))
                 .await;
@@ -5234,6 +5349,14 @@ async fn run_assistant_turn_inner(
         }
         false
     };
+    // A reply written after reading outside text carries that with it.
+    let reply_provenance = relay_on.then_some(if is_news {
+        Provenance::ClaudeNews
+    } else if trust.tainted() {
+        Provenance::Untrusted
+    } else {
+        Provenance::Clean
+    });
     let result = match outcome {
         None => {
             // The user interrupt owns audio cancellation for a news turn.
@@ -5242,9 +5365,13 @@ async fn run_assistant_turn_inner(
             }
             close_speech();
             let partial_text = partial_reply(&partial);
-            let Some(recorded) =
-                append_turn_reply(&app, turn_epoch, partial_text, voice_ticket.is_some())
-            else {
+            let Some(recorded) = append_turn_reply(
+                &app,
+                turn_epoch,
+                partial_text,
+                voice_ticket.is_some(),
+                reply_provenance,
+            ) else {
                 debug!("Cancelled turn belongs to a conversation that was since replaced");
                 return NewsOutcome::Superseded;
             };
@@ -5263,7 +5390,9 @@ async fn run_assistant_turn_inner(
                 .to_string();
             let interrupted =
                 voice_ticket.is_some() && app.state::<AssistantConversation>().is_cancelled();
-            let Some(recorded) = append_turn_reply(&app, turn_epoch, full_text, interrupted) else {
+            let Some(recorded) =
+                append_turn_reply(&app, turn_epoch, full_text, interrupted, reply_provenance)
+            else {
                 close_speech();
                 debug!("Reply belongs to a conversation that was since replaced; dropping it");
                 return NewsOutcome::Superseded;
@@ -5289,9 +5418,13 @@ async fn run_assistant_turn_inner(
             close_speech();
             error!("Assistant request failed: {}", e);
             if is_news {
-                let Some(recorded) =
-                    append_turn_reply(&app, turn_epoch, partial_reply(&partial), true)
-                else {
+                let Some(recorded) = append_turn_reply(
+                    &app,
+                    turn_epoch,
+                    partial_reply(&partial),
+                    true,
+                    reply_provenance,
+                ) else {
                     return NewsOutcome::Superseded;
                 };
                 if recorded {
@@ -5524,6 +5657,8 @@ pub async fn run_summarize_turn(app: AppHandle) {
     let mut messages: Vec<Value> = Vec::new();
     let system_content = settings.assistant_system_prompt.clone();
     messages.push(json!({"role": "system", "content": system_content}));
+    let relay_on = settings.claude_relay_enabled;
+    let summary_provenance;
     {
         let conversation = app.state::<AssistantConversation>();
         let history = conversation.messages.lock().unwrap();
@@ -5537,8 +5672,14 @@ pub async fn run_summarize_turn(app: AppHandle) {
             }
             kept.push(message);
         }
+        summary_provenance = relay_on.then(|| trust::combined(history.iter()));
         for message in kept.into_iter().rev() {
-            messages.push(json!({"role": message.role, "content": message.content}));
+            let content = if relay_on {
+                trust::request_content(message)
+            } else {
+                message.content.clone()
+            };
+            messages.push(json!({"role": message.role, "content": content}));
         }
     }
     messages.push(json!({
@@ -5598,6 +5739,7 @@ pub async fn run_summarize_turn(app: AppHandle) {
                         role: "assistant".to_string(),
                         content: text,
                         images: Vec::new(),
+                        provenance: summary_provenance,
                     });
                 }
                 persist_assistant_session(&app);
@@ -5708,7 +5850,12 @@ async fn run_auto_summarize(app: AppHandle, from: usize, to: usize) {
         } else {
             "Assistant"
         };
-        excerpt.push_str(&format!("{}: {}\n\n", who, message.content.trim()));
+        let content = if settings.claude_relay_enabled {
+            trust::request_content(message)
+        } else {
+            message.content.clone()
+        };
+        excerpt.push_str(&format!("{}: {}\n\n", who, content.trim()));
     }
 
     let instruction = if existing_summary.trim().is_empty() {
@@ -5758,6 +5905,13 @@ async fn run_auto_summarize(app: AppHandle, from: usize, to: usize) {
                 // History only grows; clamp defensively before recording how far
                 // the summary now covers.
                 let len = conversation.messages.lock().map(|h| h.len()).unwrap_or(to);
+                // Merging keeps whatever the earlier summary already carried.
+                let merged = trust::merge(
+                    conversation.summary_provenance(),
+                    (!existing_summary.trim().is_empty()).then_some(()),
+                    trust::combined(slice.iter()),
+                );
+                conversation.set_summary_provenance(Some(merged));
                 conversation.store_rolling_summary(text, to.min(len));
                 debug!(
                     "Auto-summarize folded messages [{}..{}] into the rolling summary",
@@ -7152,6 +7306,7 @@ mod tests {
             role: role.to_string(),
             content: content.to_string(),
             images: Vec::new(),
+            provenance: None,
         }
     }
 
